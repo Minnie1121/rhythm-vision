@@ -1,2 +1,8 @@
 mediapipe
 opencv-python
+huggingface_hub
+httpx
+pandas
+numpy
+sounddevice
+pytest

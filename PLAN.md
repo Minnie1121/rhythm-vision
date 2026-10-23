@@ -1,0 +1,204 @@
+# Rhythm Vision — Build and Test Plan
+
+Oct 23, 2026
+
+We build in five phases, each closed by a test that must pass before the next starts. Synthetic conducting data tests the rhythm code from day one, and team recordings with a click track give the real benchmark.
+
+## Status
+
+Phase 1 is built (36 tests pass); a live recording check by the team is still to do. Rhythm, gestures, playback and visuals are not started. Per-phase progress is under Phase progress below.
+
+| Area | State | How it was checked |
+| --- | --- | --- |
+| `tracker.py`: MediaPipe Holistic (face, pose, both hands) with webcam preview | Built | Runs live |
+| MAESTRO MIDI + metadata from Hugging Face | Built | Files byte-identical to the official release (MD5); 1,276 pieces |
+| MAESTRO audio, fetched per file from the 108 GB zip | Built | One 19 MB WAV in 6 s |
+| ASAP beats, downbeats and meters joined to MAESTRO | Built | 519 pieces; beats sit a median 2 ms from MIDI note onsets |
+| Gesture set draft and conducting-pattern reference | Draft | README and `reference/conducting_patterns.png` |
+| Phase 1 foundations: data shapes, smoothing, conductor-view tracking, synthetic takes, recorder, replay | Built | 36 pytest tests; real-photo check of wrist labels and mirror flip |
+| `rhythm.py`, `gestures.py`, `player.py`, `app.py`, `visuals.py` | Not started | — |
+
+## Definitions to agree on
+
+These must be written down before coding, because rhythm, gestures and evaluation all depend on them. Defaults are proposals; change any you disagree with.
+
+**Motion and beats**
+
+| Item | Proposed definition |
+| --- | --- |
+| Coordinate frame | MediaPipe normalized x, y; flip x so it matches the conductor's own view (webcam is mirrored); flip again for left-handed conductors; y measured upward |
+| Smoothing | One Euro filter on the tracked wrist (or head) point |
+| Beat (ictus) | A local speed minimum with a sharp direction change, after a stroke of at least a minimum size, at least 250 ms after the previous beat |
+| Downbeat | The beat that ends the longest downward stroke from the top of the pattern |
+| Meter templates | From the reference diagram, directions between beats: 2/4 = D, U · 3/4 = D, R, U · 4/4 = D, L, R, U · 6/8 = D, L, L, R, R, U (the slow 6/8 pattern is the only 6/8; fast 6/8 is out of scope) |
+| Tempo range | 40–200 BPM; outside it, assume a doubled or halved beat |
+| Tempo estimate | Median beat interval over the last 4 beats, then smoothed by a Kalman filter or phase-locked loop |
+| Locked | Tempo stays within ±3% for 4 consecutive beats; time-to-lock is measured from the first beat to that moment |
+
+**Interaction**
+
+| Item | Proposed definition |
+| --- | --- |
+| Hand roles | One hand only: its conducting pattern gives both the time signature and the speed |
+| States | Idle → Ready → Conducting → Playing ↔ Paused → Idle |
+| Start | Dominant hand raised above the shoulder and still for 0.5 s |
+| Command rule | Fires after a 0.4 s hold with the hand still, then a 1 s cooldown; one gesture has one meaning per state |
+| Commands | conduct a 2 bars, and the time signature and tempo shown pick and start a matching track from the library. Later: adjust the playing track live (louder/softer, tempo ±5%, stop, pause/resume) |
+| While playing an instrument | Not for now; revisit once conducting works |
+
+**Music and timing**
+
+| Item | Proposed definition |
+| --- | --- |
+| Track library | MAESTRO pieces covered by ASAP (beats from ASAP), Groove MIDI (beats from its own grid), our own loops in 2/4, 3/4, 4/4, 3/8, 6/8. In 6/8 our BPM counts eighth notes (6 per bar) but ASAP marks 2 beats per bar, so ASAP 6/8 beats are split in 3 before matching |
+| MIDI playback | Convert note times to beat positions using the track's beats; play beat positions at the conductor's tempo through FluidSynth |
+| Audio playback | Time-stretch the recording so its local tempo matches the conductor |
+| Demo set | 8–12 pieces under 3 minutes, at least two per target meter |
+| Latency budget | Camera, tracking, beat decision and audio output measured separately; beat prediction schedules notes early by the measured total |
+
+## Module interfaces
+
+Fix these data shapes first so each person can build and test a module alone. Every module takes a timestamped input and returns plain data, which lets recorded sessions be replayed offline.
+
+```python
+@dataclass
+class MotionFrame:          # tracker.py -> rhythm.py, gestures.py
+    t: float                # seconds, monotonic
+    wrist: tuple | None     # dominant-hand (x, y), conductor-view frame
+    head: tuple | None
+    hands: dict             # 'left'/'right' -> 21 landmarks
+
+@dataclass
+class BeatEvent:            # rhythm.py -> app.py, visuals.py
+    t: float
+    strength: float         # stroke size, used for downbeats
+    is_downbeat: bool
+
+@dataclass
+class TempoState:           # rhythm.py -> app.py, player.py
+    bpm: float
+    phase: float            # 0..1 position within the current beat
+    beat_in_bar: int
+    meter: str | None       # '2/4', '3/4', '4/4', '6/8'
+    next_beat_t: float      # predicted
+    locked: bool
+
+@dataclass
+class Command:              # gestures.py -> app.py
+    name: str               # 'louder', 'softer', 'tempo_up', 'stop', ...
+    value: float | None
+    t: float
+```
+
+The flow is `tracker → smoothing → rhythm + gestures → app (states) → player`, with `visuals` reading from all of them.
+
+## Build plan
+
+Five phases follow the proposal's weeks. A phase is done only when its test gate passes; Claude builds every phase (Agent Track), and the team records the test sessions.
+
+| Phase (proposal weeks) | Build | Test gate | Status |
+| --- | --- | --- | --- |
+| 1. Foundations (3) | Interfaces above; One Euro smoothing; synthetic trajectory generator from the reference patterns; recording tool that saves video, landmarks and click times | Generator produces all 4 meters at a chosen BPM; a recorded session replays with identical landmarks | In review |
+| 2. Beats and tempo (3–4) | Beat detection on the wrist; tempo estimate; offline evaluation script | Synthetic: beat F-measure ≥ 0.95 and BPM error ≤ 2%. Team recordings: F-measure ≥ 0.8 | Not started |
+| 3. Prediction and meter (5–6) | Kalman filter or phase-locked loop; downbeat and meter templates; finger-count fallback | Meter accuracy ≥ 90% on 2/4, 3/4, 4/4 and 6/8; time-to-lock ≤ 4 beats; predicted beats within 40 ms | Not started |
+| 4. Playback and commands (7–8) | Track picker from the conducted meter and tempo; beat-position MIDI player with FluidSynth; audio time-stretch; state machine in `app.py` | Player timing jitter ≤ 5 ms; picked track matches the conducted meter and tempo in ≥ 90% of takes | Not started |
+| 5. Integration and evaluation (9–11) | Visuals; full benchmark on all recordings; demo set | All metrics below reported; end-to-end latency measured; demo runs 10 minutes without a restart | Not started |
+
+## Phase progress
+
+Updated when a phase's steps or test gate change. A phase moves to Done only when its gate passes.
+
+### Phase 1: Foundations (In review)
+
+- [x] `src/events.py`: shared data shapes (`MotionFrame`, `BeatEvent`, `TempoState`, `Command`)
+- [x] `src/filters.py`: One Euro filter, tuned for beat timing (min cutoff 3 Hz, beta 20)
+- [x] `src/tracker.py`: MediaPipe wrist to conductor view (mirror flip, y up, left-handed flip); conducting hand picked by movement; low-visibility wrists dropped
+- [x] `src/synthetic.py`: synthetic takes for 2/4, 3/4, 4/4, 6/8 with exact beats, tempo ramps, jitter, sloppiness, dropout
+- [x] `src/record.py`: click-track recorder saving video, landmarks and click times
+- [x] `src/replay.py`: save, load and replay sessions
+- [x] Gate, synthetic part: 36 tests pass (all meters at 60/90/120 BPM; directions match the reference; replay gives identical frames)
+- [ ] Gate, live part: team records one take with `record.py`, it replays, fewer than 5% of frames miss the wrist
+- [ ] Decide: make the synthetic stroke into beat 1 drop straight down, as in the reference (currently a diagonal arc)
+
+Findings carried forward: beats must be found from 2D speed and direction change, because the lowest point drifts up to 100 ms on sideways beats; frame times are when the camera returns a frame, so camera delay is measured in phase 5.
+
+### Phase 2: Beats and tempo (Not started)
+
+- [ ] `rhythm.py` beat detector: speed dip plus sharp direction change, minimum stroke size, at least 250 ms apart
+- [ ] Tempo: median of the last 4 beat intervals, kept within 40–200 BPM
+- [ ] `src/evaluate.py`: beat F-measure (`mir_eval`) and BPM error on synthetic takes and recordings
+- [ ] Gate: synthetic F ≥ 0.95 and BPM error ≤ 2%; team recordings F ≥ 0.8
+
+### Phase 3: Prediction and meter (Not started)
+
+- [ ] Phase-locked loop for tempo, phase and next-beat prediction (Kalman filter only if it misses 40 ms)
+- [ ] Downbeat from the longest drop; meter from beats per bar and direction pattern
+- [ ] Locked state and time-to-lock
+- [ ] Gate: meter accuracy ≥ 90% on 2/4, 3/4, 4/4, 6/8; time-to-lock ≤ 4 beats; predictions within 40 ms
+
+### Phase 4: Playback (Not started)
+
+- [ ] Track catalog: meter and typical tempo per MAESTRO piece from ASAP (6/8 beats split in 3), Groove MIDI, own loops
+- [ ] Track picker: closest tempo in the conducted meter
+- [ ] `player.py`: beat-position MIDI through FluidSynth with a piano-only SoundFont (audio time-stretch on hold)
+- [ ] `app.py` states: Idle → Ready → Conducting → Playing ↔ Paused, with the start gesture
+- [ ] Gate: timing jitter ≤ 5 ms; picked track matches in ≥ 90% of takes
+
+### Phase 5: Integration and evaluation (Not started)
+
+- [ ] `visuals.py`: trail, beat flash, meter and BPM labels
+- [ ] Full benchmark on all recordings; end-to-end latency with a phone slow-motion video; demo set
+- [ ] Gate: all metrics reported; demo runs 10 minutes without a restart
+
+## Testing
+
+We test in four layers, cheapest first, so most bugs are caught before anyone records a session. No public conducting dataset with beat labels exists, so our own recordings are the benchmark.
+
+**Test layers**
+
+1. **Unit tests on synthetic data** (`tests/`, pytest). Generate wrist paths from the reference patterns at known BPM and meter, then add jitter, tempo ramps and sloppy strokes. Answers are exact, so these run on every change.
+2. **Offline replay on recordings.** Feed saved landmarks through `rhythm.py` and `gestures.py` and score against click-track truth. Same input every run, so results are comparable across code versions.
+3. **Live timing tests.** Measure each latency stage from logged timestamps. Check end to end once with a phone slow-motion video showing both the hand and a screen flash on each played beat.
+4. **User sessions.** A few non-team players try the demo; note where they get stuck and how often commands misfire.
+
+**Recording protocol** (stored in `data/gestures/`)
+
+- Each person conducts along to a click track in 2/4, 3/4, 4/4 and 6/8, at 60, 90 and 120 BPM, for about 30 s each.
+- Add one session with a tempo change mid-take.
+- Include left-handed and right-handed takes, and different distances and lighting.
+- Save video, landmarks and click times together. Start each take with a clap so the audio and video clocks can be aligned.
+- Record about 20 s of each command gesture and 5 minutes of conducting with no commands, for false-trigger counts.
+
+**Metrics and targets**
+
+| Metric | How measured | Target |
+| --- | --- | --- |
+| Beat F-measure | `mir_eval.beat`, ±70 ms window, against click times | ≥ 0.8 |
+| Tempo error | Median absolute BPM error once locked | ≤ 3% |
+| Time-to-lock | Beats from first beat until locked | ≤ 4 beats |
+| Meter accuracy | Per take, with a confusion table | ≥ 90% |
+| Prediction error | Predicted minus actual beat time | ≤ 40 ms median |
+| Command recognition | Correct commands / commands shown | ≥ 90% |
+| False commands | Per minute of conducting with no commands | ≤ 0.2 |
+| End-to-end latency | Hand at beat to sound out, after prediction | Report; aim for under 50 ms perceived |
+| Player timing | Jitter of scheduled notes against their target times | ≤ 5 ms |
+
+These targets are agreed as final. They stay fixed from phase 2 on, so results cannot be tuned to fit.
+
+## Risks and fallbacks
+
+| Risk | Fallback |
+| --- | --- |
+| Rule-based beat detection misses beats from beginners or children | Train the small 1D CNN or GRU from the proposal on our recordings |
+| Meter templates confuse 3/4 and 4/4 for sloppy patterns | Finger-count sign sets the meter; motion only confirms it |
+| Holistic plus a gesture model is too slow on a laptop | Use our own landmark geometry for commands instead of a second model |
+| Audio time-stretch sounds bad at large tempo changes | Limit audio mode to about ±15%; use MIDI beyond that |
+| Python scheduling jitter or synth latency is too high | Schedule notes ahead from the predicted beat; measure and offset the synth delay |
+| Too few recordings for a meaningful benchmark | Weight synthetic tests more; report recording results with their sample size |
+
+## Open decisions
+
+- [ ] Time-stretch library for audio mode: on hold
+- [x] SoundFont for FluidSynth: a piano-only SoundFont (Groove MIDI drums would need a second, drum SoundFont)
+- [x] Final metric targets, agreed before phase 2
+- [x] Owners for each phase

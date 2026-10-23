@@ -12,9 +12,14 @@ rhythm-vision/
 │   ├── tracker.py      # MediaPipe tracking
 │   ├── rhythm.py       # Beat detection, BPM, phase, and prediction
 │   ├── gestures.py     # Recognize playback commands
-│   ├── datasets.py     # Download datasets and prepare MIDI loops
+│   ├── music_data.py   # Download datasets and prepare MIDI loops
 │   ├── player.py       # MIDI playback and scheduling
 │   ├── visuals.py      # Landmarks, motion trails, and beat indicators
+│   ├── events.py       # Data passed between modules (MotionFrame, BeatEvent, TempoState, Command)
+│   ├── filters.py      # One Euro smoothing
+│   ├── synthetic.py    # Synthetic conducting takes with exact beat times
+│   ├── record.py       # Record conducting sessions along to a click track
+│   ├── replay.py       # Save, load, and replay recorded sessions
 │   └── config.py       # Shared settings
 │
 ├── data/
@@ -25,9 +30,10 @@ rhythm-vision/
 │   ├── gestures/                   # Motion recordings and beat annotations
 │   └── README.md                   # Download links, versions, setup instructions
 │
-├── tests/
+├── tests/                           # pytest: python -m pytest tests
 │
 ├── notebooks/                       # Experiments and evaluation
+├── reference/                       # Reference material (e.g. conducting pattern diagrams)
 ├── requirements.txt                 # Python dependencies
 ├── README.md                        # Setup and documentation
 └── .gitignore
@@ -48,3 +54,29 @@ Add tracking logic to `src/tracker.py`.
 
 Planned additions include an application entry point (`src/app.py`),
 a dependency list (`requirements.txt`), and model storage (`data/models/`).
+
+
+## Gesture set
+
+Most common time signature that we will define
+
+conducting gesture -> time signature & tempo (how fast each beat is)
+* 4/4
+* 3/4
+* 6/8
+* 2/4
+
+
+* down beat: strong point down
+* 
+
+1. To get a track
+* conducting gesture
+* put in a time signature and a tempo
+
+2. Adjust the playing track live
+* volume up
+* volume down
+* tempo up
+* tempo down
+1 action -> 1 outcome and 1 action -> 2 outcomes

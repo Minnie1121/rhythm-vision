@@ -1,0 +1,36 @@
+"""Data passed between tracking, rhythm, gestures, the app, and the player."""
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class MotionFrame:
+    """One tracked frame in the conductor's view: x grows to the conductor's right, y grows upward."""
+    t: float                                  # seconds, monotonic clock
+    wrist: tuple[float, float] | None         # conducting hand
+    head: tuple[float, float] | None
+    hands: dict = field(default_factory=dict)  # MediaPipe hand label -> 21 (x, y, z) image-space landmarks
+
+
+@dataclass
+class BeatEvent:
+    t: float
+    strength: float      # stroke size, used to find downbeats
+    is_downbeat: bool
+
+
+@dataclass
+class TempoState:
+    bpm: float           # in 6/8, counts eighth notes (6 per bar)
+    phase: float         # 0..1 position within the current beat
+    beat_in_bar: int
+    meter: str | None    # '2/4', '3/4', '4/4', '6/8'
+    next_beat_t: float   # predicted
+    locked: bool
+
+
+@dataclass
+class Command:
+    name: str            # 'louder', 'softer', 'tempo_up', 'stop', ...
+    value: float | None
+    t: float
