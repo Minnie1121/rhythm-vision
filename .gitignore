@@ -1,0 +1,12 @@
+# Keep datasets local; include the Holistic model
+/data/*
+!/data/models/
+/data/models/*
+!/data/models/holistic_landmarker.task
+/.venv/
+/venv/
+
+# Python cache and macOS metadata
+__pycache__/
+*.py[cod]
+.DS_Store
