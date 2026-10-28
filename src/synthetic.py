@@ -75,7 +75,9 @@ def generate(meter, bpm, bars=8, bpm_end=None, fps=30.0, size=0.25, center=(0.5,
             xy = top + (pos[0] - top) * u ** 2   # free fall from rest at the top
         else:
             u = (ti - beats[k]) / (beats[k + 1] - beats[k])
-            xy = pos[k] + (pos[k + 1] - pos[k]) * u + (0, heights[k] * 4 * u * (1 - u))
+            # Into a downbeat the sideways travel finishes by the top of the rebound, so beat 1 drops straight down
+            ux = np.sin(np.pi / 2 * min(1.0, 2 * u)) ** 2 if (k + 1) % per_bar == 0 else u
+            xy = pos[k] + (pos[k + 1] - pos[k]) * (ux, u) + (0, heights[k] * 4 * u * (1 - u))
         xy = xy + rng.normal(0, jitter, 2)
         wrist = None if rng.random() < dropout else (float(xy[0]), float(xy[1]))
         frames.append(MotionFrame(t=float(ti), wrist=wrist, head=None))

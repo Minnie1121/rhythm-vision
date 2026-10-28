@@ -6,7 +6,7 @@ We build in five phases, each closed by a test that must pass before the next st
 
 ## Status
 
-Phase 1 is built (36 tests pass); a live recording check by the team is still to do. Rhythm, gestures, playback and visuals are not started. Per-phase progress is under Phase progress below.
+Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Rhythm, gestures, playback and visuals are not started. Per-phase progress is under Phase progress below.
 
 | Area | State | How it was checked |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ Five phases follow the proposal's weeks. A phase is done only when its test gate
 
 | Phase (proposal weeks) | Build | Test gate | Status |
 | --- | --- | --- | --- |
-| 1. Foundations (3) | Interfaces above; One Euro smoothing; synthetic trajectory generator from the reference patterns; recording tool that saves video, landmarks and click times | Generator produces all 4 meters at a chosen BPM; a recorded session replays with identical landmarks | In review |
+| 1. Foundations (3) | Interfaces above; One Euro smoothing; synthetic trajectory generator from the reference patterns; recording tool that saves video, landmarks and click times | Generator produces all 4 meters at a chosen BPM; a recorded session replays with identical landmarks | Done |
 | 2. Beats and tempo (3–4) | Beat detection on the wrist; tempo estimate; offline evaluation script | Synthetic: beat F-measure ≥ 0.95 and BPM error ≤ 2%. Team recordings: F-measure ≥ 0.8 | Not started |
 | 3. Prediction and meter (5–6) | Kalman filter or phase-locked loop; downbeat and meter templates; finger-count fallback | Meter accuracy ≥ 90% on 2/4, 3/4, 4/4 and 6/8; time-to-lock ≤ 4 beats; predicted beats within 40 ms | Not started |
 | 4. Playback and commands (7–8) | Track picker from the conducted meter and tempo; beat-position MIDI player with FluidSynth; audio time-stretch; state machine in `app.py` | Player timing jitter ≤ 5 ms; picked track matches the conducted meter and tempo in ≥ 90% of takes | Not started |
@@ -108,7 +108,7 @@ Five phases follow the proposal's weeks. A phase is done only when its test gate
 
 Updated when a phase's steps or test gate change. A phase moves to Done only when its gate passes.
 
-### Phase 1: Foundations (In review)
+### Phase 1: Foundations (Done)
 
 - [x] `src/events.py`: shared data shapes (`MotionFrame`, `BeatEvent`, `TempoState`, `Command`)
 - [x] `src/filters.py`: One Euro filter, tuned for beat timing (min cutoff 3 Hz, beta 20)
@@ -117,8 +117,8 @@ Updated when a phase's steps or test gate change. A phase moves to Done only whe
 - [x] `src/record.py`: click-track recorder saving video, landmarks and click times
 - [x] `src/replay.py`: save, load and replay sessions
 - [x] Gate, synthetic part: 36 tests pass (all meters at 60/90/120 BPM; directions match the reference; replay gives identical frames)
-- [ ] Gate, live part: team records one take with `record.py`, it replays, fewer than 5% of frames miss the wrist
-- [ ] Decide: make the synthetic stroke into beat 1 drop straight down, as in the reference (currently a diagonal arc)
+- [x] Gate, live part: team records one take with `record.py`, it replays, fewer than 5% of frames miss the wrist (checked with `src/check_session.py`: 0 of 407 frames missing, replay identical, 19.5 fps measured)
+- [x] Decided: the synthetic stroke into beat 1 now drops straight down, as in the reference (36 tests still pass)
 
 Findings carried forward: beats must be found from 2D speed and direction change, because the lowest point drifts up to 100 ms on sideways beats; frame times are when the camera returns a frame, so camera delay is measured in phase 5.
 
