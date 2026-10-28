@@ -1,4 +1,4 @@
-"""Beat detection on the conducting wrist, and tempo from beat times.
+"""Beat detection on the conducting wrist, tempo from beat times, and the full rhythm tracker.
 
 A beat is a sharp turn in the wrist's path: the hand arrives with one velocity and leaves with a very different one.
 The turn score at time t compares the mean velocity over the BEAT_WINDOW before t with the one after t, so it needs
@@ -8,10 +8,12 @@ time of the beat itself. Phase 3 predicts ahead to hide that delay.
 
 import numpy as np
 
-from config import (BEAT_PEAK_WINDOW, BEAT_WINDOW, MIN_BEAT_INTERVAL, MIN_BEAT_SCORE, MIN_BEAT_STROKE, TEMPO_BEATS,
+from config import (BEATS_PER_BAR, BEAT_PEAK_WINDOW, BEAT_WINDOW, MIN_BEAT_INTERVAL, MIN_BEAT_SCORE, MIN_BEAT_STROKE, TEMPO_BEATS,
                     TEMPO_RANGE, TRACK_GAP, WRIST_BETA, WRIST_D_CUTOFF, WRIST_MIN_CUTOFF)
-from events import BeatEvent
+from events import BeatEvent, TempoState
 from filters import OneEuroFilter
+from meter import MeterEstimator
+from tempo import BeatPLL, LockDetector
 
 
 class BeatDetector:
@@ -98,7 +100,16 @@ class BeatDetector:
         recent = p[(t >= since) & (t <= tk)]
         here = np.array([np.interp(tk, t, p[:, 0]), np.interp(tk, t, p[:, 1])])
         strength = float(np.linalg.norm(recent - here, axis=1).max()) if len(recent) else 0.0
-        return BeatEvent(t=float(tk), strength=strength, is_downbeat=False)
+        # Drop: from the highest point since the previous beat down to the lowest point after it, up to a window past
+        # the beat (the bottom of a big drop often comes just after the turn is detected)
+        drop = 0.0
+        if len(recent):
+            span = (t >= since) & (t <= tk)
+            top = np.argmax(p[span, 1])
+            t_top = t[span][top]
+            after = (t >= t_top) & (t <= tk + self.window)
+            drop = float(p[span, 1][top] - p[after, 1].min())
+        return BeatEvent(t=float(tk), strength=strength, is_downbeat=False, drop=drop)
 
 
 def detect_beats(frames):
@@ -118,3 +129,54 @@ def tempo_bpm(beat_times, count=TEMPO_BEATS, bpm_range=TEMPO_RANGE):
     while bpm > high:
         bpm /= 2
     return bpm
+
+
+class RhythmTracker:
+    """Beats, tempo, phase, meter and downbeats from MotionFrames: the detector feeds a phase-locked loop, whose beat
+    grid numbers the beats so the meter can be found from their drops.
+
+    `update` returns (BeatEvents accepted on this frame, TempoState or None while there is no tempo yet).
+    """
+
+    def __init__(self):
+        self.detector = BeatDetector()
+        self.pll = BeatPLL()
+        self.lock = LockDetector()
+        self.meter = MeterEstimator()
+        self.generation = self.pll.generation
+        self.meter_name = self.downbeat = None
+        self.last_index = None
+        self.first_beat = None      # time of the first detected beat, for time-to-lock
+
+    def update(self, frame):
+        accepted = []
+        for event in self.detector.update(frame):
+            self.first_beat = event.t if self.first_beat is None else self.first_beat
+            index = self.pll.update(event.t)
+            if self.pll.generation != self.generation:     # the grid restarted: its indices start over
+                self.generation = self.pll.generation
+                self.lock.reset()
+                self.meter.reset()
+                self.meter_name = self.downbeat = self.last_index = None
+            if index is None:
+                continue
+            self.last_index = index
+            self.lock.update(self.pll.bpm)
+            self.meter.add(index, event.drop)
+            self.meter_name, self.downbeat = self.meter.estimate()
+            event.is_downbeat = self.beat_in_bar(index) == 1
+            accepted.append(event)
+        return accepted, self.state(frame.t)
+
+    def beat_in_bar(self, index):
+        """1-based position of grid beat `index` in its bar, or 0 while the meter is unknown."""
+        if self.meter_name is None:
+            return 0
+        return (index - self.downbeat) % BEATS_PER_BAR[self.meter_name] + 1
+
+    def state(self, t):
+        if self.pll.period is None:
+            return None
+        current = self.pll.index + int(np.floor((t - self.pll.grid_t) / self.pll.period))
+        return TempoState(bpm=self.pll.bpm, phase=self.pll.phase(t), beat_in_bar=self.beat_in_bar(current),
+                          meter=self.meter_name, next_beat_t=float(self.pll.next_beat(t)), locked=self.lock.locked)

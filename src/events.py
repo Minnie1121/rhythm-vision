@@ -15,8 +15,9 @@ class MotionFrame:
 @dataclass
 class BeatEvent:
     t: float
-    strength: float      # stroke size, used to find downbeats
+    strength: float      # stroke size: farthest the hand was from the beat point since the previous beat
     is_downbeat: bool
+    drop: float = 0.0    # how far the hand fell into this beat; the downbeat has the biggest drop of its bar
 
 
 @dataclass

@@ -6,6 +6,8 @@ Examples:
     python src/evaluate.py --trim-count-in data/gestures/*/   # drop the count-in frames before detecting
     python src/evaluate.py --middle-bars data/gestures/*/     # score bars 2 to second-to-last only
     python src/evaluate.py --middle-bars --lag-correct data/gestures/*/   # also remove each take's own lag
+    python src/evaluate.py --tracking                          # Phase 3 on synthetic takes: meter, lock, prediction
+    python src/evaluate.py --tracking data/gestures/*/         # Phase 3 on recordings
 """
 
 import sys
@@ -16,7 +18,7 @@ import numpy as np
 
 from config import BEATS_PER_BAR, METERS, TEMPO_BEATS
 from replay import load_session, motion_frames
-from rhythm import detect_beats, tempo_bpm
+from rhythm import RhythmTracker, detect_beats, tempo_bpm
 from synthetic import generate
 
 WINDOW = 0.07  # seconds
@@ -110,11 +112,87 @@ def evaluate_session(folder, mode='all', lag_correct=False):
             'found': len(found), 'clicks': len(truth), 'lag': lag}
 
 
+def track_take(truth, downbeats, frames):
+    """Phase 3 scores for one take: final meter, downbeat accuracy, time-to-lock and next-beat prediction error.
+
+    truth and downbeats are the true beat times (for recordings, the clicks shifted by the take's lag). After every
+    accepted beat the tracker's next grid beat is compared with the true beat that follows the matched true beat.
+    """
+    truth, downbeats = np.asarray(truth), np.asarray(downbeats)
+    tracker = RhythmTracker()
+    state, lock_beats, errors, late, reported = None, None, [], 0, []
+    for frame in frames:
+        events, state = tracker.update(frame)
+        for event in events:
+            j = int(np.argmin(np.abs(truth - event.t)))
+            if lock_beats is None and tracker.lock.locked:  # in true beats, from the first detected beat
+                lock_beats = j - int(np.argmin(np.abs(truth - tracker.first_beat)))
+            if event.is_downbeat:
+                reported.append(event.t)
+            if tracker.lock.locked and j + 1 < len(truth):
+                predicted = tracker.pll.grid_t + tracker.pll.period
+                errors.append(predicted - truth[j + 1])
+                late += frame.t > truth[j + 1]
+    half = np.median(np.diff(truth)) / 2
+    on_downbeat = [np.min(np.abs(downbeats - t)) < half for t in reported]
+    return {'meter': state.meter if state else None,
+            'downbeat_accuracy': float(np.mean(on_downbeat)) if on_downbeat else None,
+            'time_to_lock': lock_beats,
+            'prediction_error': float(np.median(np.abs(errors))) if errors else None,
+            'late_predictions': late, 'predictions': len(errors)}
+
+
+def synthetic_tracking(bpms=(60, 90, 120), bars=8):
+    print(f'{"condition":<22}{"meter ok":>9}{"downbeats":>10}{"lock (beats)":>13}{"pred err":>9}')
+    for name, options in CONDITIONS.items():
+        rows = []
+        for meter in METERS:
+            for bpm in bpms:
+                take = generate(meter, bpm, bars=bars, **options)
+                r = track_take(take.beats, take.downbeats, take.frames)
+                rows.append((r['meter'] == meter, r['downbeat_accuracy'] or 0, r['time_to_lock'],
+                             r['prediction_error']))
+        locks = [r[2] for r in rows if r[2] is not None]
+        errors = [r[3] for r in rows if r[3] is not None]
+        print(f'{name:<22}{sum(r[0] for r in rows):>6}/{len(rows):<2}{np.mean([r[1] for r in rows]):>10.2f}'
+              f'{max(locks) if locks else "never":>13}{1000 * np.median(errors):>7.0f}ms')
+
+
+def track_session(folder):
+    """Phase 3 scores for a recording, against the clicks shifted by the take's own lag (see evaluate_session)."""
+    meta, samples = load_session(folder)
+    start = samples[0][0]
+    frames = [replace(frame, t=frame.t - start) for frame in motion_frames(samples)]
+    truth = np.array(meta['beats']) - start
+    per_bar = BEATS_PER_BAR[meta['meter']]
+    found = np.array([event.t for event in detect_beats(frames)])
+    lag = take_lag(truth[per_bar:-per_bar], found)
+    # People already move with the count-in, so its clicks count as true beats too
+    count_in = np.array(meta['count_in_beats']) - start
+    truth = np.concatenate([count_in, truth])
+    downbeats = np.concatenate([count_in[::per_bar], np.array(meta['downbeats']) - start])
+    r = track_take(truth + lag, downbeats + lag, frames)
+    return {'take': folder.name, 'true_meter': meta['meter'], 'lag': lag, **r}
+
+
 def main():
     args = sys.argv[1:]
     mode, lag_correct = 'all', '--lag-correct' in args
     if lag_correct:
         args.remove('--lag-correct')
+    if '--tracking' in args:
+        args.remove('--tracking')
+        if not args:
+            synthetic_tracking()
+            return
+        from pathlib import Path
+        for folder in args:
+            r = track_session(Path(folder))
+            err = 'n/a' if r['prediction_error'] is None else f"{1000 * r['prediction_error']:.0f} ms"
+            db = 'n/a' if r['downbeat_accuracy'] is None else f"{100 * r['downbeat_accuracy']:.0f}%"
+            print(f"{r['take']}: meter {r['meter']} (true {r['true_meter']}), downbeats {db}, "
+                  f"lock after {r['time_to_lock']} beats, prediction error {err}")
+        return
     for flag, name in (('--trim-count-in', 'trim'), ('--middle-bars', 'middle')):
         if flag in args:
             args.remove(flag)

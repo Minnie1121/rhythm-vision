@@ -29,3 +29,17 @@ MIN_BEAT_SCORE = 0.02       # turn strength: mean speed (image units per s) scal
 TRACK_GAP = 0.5             # s without a wrist after which the track and filter restart
 TEMPO_RANGE = (40, 200)     # BPM; outside it a doubled or halved beat is assumed
 TEMPO_BEATS = 4             # intervals in the median tempo estimate
+
+# Tempo tracking (tempo.py): a phase-locked loop over detected beats
+PLL_PHASE_GAIN = 0.5        # share of each beat's timing error applied to the beat grid
+PLL_PERIOD_GAIN = 0.5       # share of the gap to the recent median beat interval closed at each beat
+PLL_OUTLIER = 0.4           # beats farther than this share of a period from the grid are treated as extra
+PLL_RESET_AFTER = 3         # consecutive extra beats after which the grid restarts (the tempo changed)
+RESTART_BEATS = 5           # a restarted grid takes its period from the median interval of this many recent beats
+LOCK_BEATS = 4              # locked when the tempo at this many consecutive beats ...
+LOCK_TOLERANCE = 0.03       # ... stays within this share of their median
+
+# Meter (meter.py)
+METER_HISTORY_BARS = 4      # bars of each candidate meter compared
+METER_MIN_BARS = 2          # complete bars needed before a meter is reported
+METER_MIN_SEPARATION = 1.0  # downbeat drops must exceed the other beats' drops by this factor
