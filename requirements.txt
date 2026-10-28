@@ -6,3 +6,4 @@ pandas
 numpy
 sounddevice
 pytest
+mir_eval

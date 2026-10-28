@@ -6,7 +6,7 @@ We build in five phases, each closed by a test that must pass before the next st
 
 ## Status
 
-Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Rhythm, gestures, playback and visuals are not started. Per-phase progress is under Phase progress below.
+Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Gestures, playback and visuals are not started. Per-phase progress is under Phase progress below.
 
 | Area | State | How it was checked |
 | --- | --- | --- |
@@ -16,7 +16,8 @@ Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missin
 | ASAP beats, downbeats and meters joined to MAESTRO | Built | 519 pieces; beats sit a median 2 ms from MIDI note onsets |
 | Gesture set draft and conducting-pattern reference | Draft | README and `reference/conducting_patterns.png` |
 | Phase 1 foundations: data shapes, smoothing, conductor-view tracking, synthetic takes, recorder, replay | Built | 36 pytest tests; real-photo check of wrist labels and mirror flip |
-| `rhythm.py`, `gestures.py`, `player.py`, `app.py`, `visuals.py` | Not started | — |
+| Phase 2: `rhythm.py` beat detector and tempo, `evaluate.py`, recorder upgrades, 25 recorded takes | Built | 64 pytest tests; synthetic F 0.97-0.98, BPM error ≤ 1.3%; recordings mean F 0.56-0.64 (bars 2-7, lag removed) |
+| `gestures.py`, `player.py`, `app.py`, `visuals.py` | Not started | — |
 
 ## Definitions to agree on
 
@@ -99,7 +100,7 @@ Five phases follow the proposal's weeks. A phase is done only when its test gate
 | Phase (proposal weeks) | Build | Test gate | Status |
 | --- | --- | --- | --- |
 | 1. Foundations (3) | Interfaces above; One Euro smoothing; synthetic trajectory generator from the reference patterns; recording tool that saves video, landmarks and click times | Generator produces all 4 meters at a chosen BPM; a recorded session replays with identical landmarks | Done |
-| 2. Beats and tempo (3–4) | Beat detection on the wrist; tempo estimate; offline evaluation script | Synthetic: beat F-measure ≥ 0.95 and BPM error ≤ 2%. Team recordings: F-measure ≥ 0.8 | Not started |
+| 2. Beats and tempo (3–4) | Beat detection on the wrist; tempo estimate; offline evaluation script | Synthetic: beat F-measure ≥ 0.95 and BPM error ≤ 2%. Team recordings: F-measure ≥ 0.8 | Done (recordings gate partially met) |
 | 3. Prediction and meter (5–6) | Kalman filter or phase-locked loop; downbeat and meter templates; finger-count fallback | Meter accuracy ≥ 90% on 2/4, 3/4, 4/4 and 6/8; time-to-lock ≤ 4 beats; predicted beats within 40 ms | Not started |
 | 4. Playback and commands (7–8) | Track picker from the conducted meter and tempo; beat-position MIDI player with FluidSynth; audio time-stretch; state machine in `app.py` | Player timing jitter ≤ 5 ms; picked track matches the conducted meter and tempo in ≥ 90% of takes | Not started |
 | 5. Integration and evaluation (9–11) | Visuals; full benchmark on all recordings; demo set | All metrics below reported; end-to-end latency measured; demo runs 10 minutes without a restart | Not started |
@@ -122,12 +123,25 @@ Updated when a phase's steps or test gate change. A phase moves to Done only whe
 
 Findings carried forward: beats must be found from 2D speed and direction change, because the lowest point drifts up to 100 ms on sideways beats; frame times are when the camera returns a frame, so camera delay is measured in phase 5.
 
-### Phase 2: Beats and tempo (Not started)
+### Phase 2: Beats and tempo (Done, recordings gate partially met)
 
-- [ ] `rhythm.py` beat detector: speed dip plus sharp direction change, minimum stroke size, at least 250 ms apart
-- [ ] Tempo: median of the last 4 beat intervals, kept within 40–200 BPM
-- [ ] `src/evaluate.py`: beat F-measure (`mir_eval`) and BPM error on synthetic takes and recordings
-- [ ] Gate: synthetic F ≥ 0.95 and BPM error ≤ 2%; team recordings F ≥ 0.8
+- [x] `src/rhythm.py` beat detector: sharp turn in the wrist path (velocity before vs after), down-then-up only, minimum stroke size, at least 250 ms apart. Reports each beat about 0.2 s after it happens, with the beat's own time
+- [x] Tempo: median of the last 4 beat intervals, kept within 40-200 BPM
+- [x] `src/evaluate.py`: beat F-measure (`mir_eval`, +-70 ms) and median BPM error, on synthetic takes and recordings; `--middle-bars` scores bars 2 to second-to-last, `--lag-correct` removes each take's own median lag
+- [x] Gate, synthetic part: F 0.97-0.98 and BPM error 0.7-1.3% across 2/4, 3/4, 4/4, 6/8 at 60/90/120 BPM, also with 20 fps, tracking noise, sloppy strokes, late/early beats and 5% lost wrist
+- [~] Gate, recordings part: F >= 0.8. **Partially met** (team decision, Oct 27): 2 of 16 clean takes pass. Bars 2-7 with each take's lag removed: mean F 0.64 on Ruby's second set, 0.56 on Minnie's new set. Raw F (whole take, no correction): 0.32-0.35
+- [x] Recordings: Ruby (two sets) and Minnie, 2/4, 3/4, 4/4, 6/8 at 90 and 120 BPM. 60 BPM not recorded
+- [x] `src/record.py`: background camera reader (newest frame only), full-screen window, keep/redo screen with the wrist-loss share; `src/check_session.py`, `src/plot_take.py` (plots in `images/`)
+
+**Why the gate is closed as partially met.** The app needs the meter, the tempo and a stable phase, not each beat within 70 ms of a click. In bars 2-7 the downbeat is the biggest drop of its bar in 90% of Ruby's bars and 83% of Minnie's (excluding a take with the hand out of frame). Phase 3's gates (meter accuracy, time-to-lock, tempo error, prediction error) test what the app needs on the same recordings; if meter accuracy fails, the detector is revisited.
+
+Findings:
+- Real hands do not bounce like the synthetic model. The hand drops, stops, then rises. The last beat of the bar (beat 3 in 3/4, beat 4 in 4/4) is often an upward sweep with no turn at the click, so it is found 40-190 ms early. Beat 1 is usually found late, because the big drop starts near the click.
+- Detected beats lag the clicks by 50-200 ms, differing per take; it is people following a click plus camera delay. Within a take, beats scatter 30-90 ms around the lag. Even searching only near each true click, the best motion feature fits a constant lag within 70 ms for only about 56% of beats, so F >= 0.8 at 70 ms against clicks is not reachable for most takes.
+- 120 BPM takes score clearly better than 90 BPM takes for both people.
+- Tuning does not generalise: two attempts (settings grid, then sideways turns and a tempo-based minimum gap) improved the tuning set but not the held-out set, and the tempo-based gap can lock onto half the tempo. Both were reverted.
+- Recording quality matters: the camera buffer fix and better framing raised tracking from about 20 to 27 fps and cut wrist-outside-image from a median of 11% to 1%. The tracking check still counts a wrist guessed outside the image as present; it should count it as missing.
+- The last beat of a take is never found (no frames follow it); the count-in produces extra beats unless excluded.
 
 ### Phase 3: Prediction and meter (Not started)
 

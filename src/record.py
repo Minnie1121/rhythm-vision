@@ -1,22 +1,28 @@
 """Record a conducting session along to a click track: video, landmarks, and exact click times.
 
+After each take the window shows how many frames lost the wrist; press r to discard the take and record it again,
+Enter to keep it, or q to discard it and quit.
+
 Example: python src/record.py --person ruby --meter 3/4 --bpm 90
 """
 
 import argparse
+import shutil
+import threading
 from datetime import datetime
-from time import monotonic
+from time import monotonic, sleep
 
 import cv2
 import numpy as np
 import sounddevice as sd
 
 from config import BEATS_PER_BAR, GESTURES_DIR, METERS
-from replay import save_session
+from replay import load_session, motion_frames, save_session
 from tracker import MODEL_PATH, HolisticTracker, landmarks_dict
 
 
 SAMPLE_RATE = 48000
+WINDOW = 'Rhythm Vision recorder - press q to abort'
 
 
 def click_track(meter, bpm, bars, count_in_bars=1, sr=SAMPLE_RATE):
@@ -54,27 +60,71 @@ class ClickPlayer:
         return self.pos >= len(self.audio)
 
 
+class LatestFrame:
+    """Read the camera in a background thread and keep only the newest frame, stamped when it was read.
+
+    Tracking runs slower than the camera (about 20 against 30 fps), so reading in the tracking loop would return
+    frames that had waited in the driver's buffer, and their timestamps would be late by a varying amount.
+    """
+
+    def __init__(self, camera):
+        self.camera, self.lock = camera, threading.Lock()
+        self.frame = self.t = self.error = None
+        self.count = 0          # frames read from the camera so far
+        self.running = True
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while self.running:
+            ok, frame = self.camera.read()
+            t = monotonic()
+            if not ok:
+                self.error = 'Cannot read a webcam frame.'
+                return
+            with self.lock:
+                self.frame, self.t = frame, t
+                self.count += 1
+
+    def next(self, after):
+        """Wait for a frame newer than frame number `after`; return (frame number, time, frame)."""
+        while True:
+            with self.lock:
+                if self.count > after:
+                    return self.count, self.t, self.frame
+            if self.error:
+                raise RuntimeError(self.error)
+            sleep(0.001)
+
+    def stop(self):
+        self.running = False
+        self.thread.join(timeout=1)
+
+
 def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
     audio, offsets, downbeat = click_track(meter, bpm, bars, count_in_bars)
     name = take or f'{person}_{meter.replace("/", "-")}_{bpm}bpm_{datetime.now():%Y%m%d-%H%M%S}'
     folder = GESTURES_DIR / name
+    if folder.exists() and any(folder.iterdir()):
+        raise FileExistsError(f'{folder} already holds a take; pick another --take name')
 
     tracker = HolisticTracker()
     camera = cv2.VideoCapture(camera_index)
     if not camera.isOpened():
         raise RuntimeError('Cannot open webcam. Check camera permissions.')
+    camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # not every backend honours this; LatestFrame covers the rest
     fps = camera.get(cv2.CAP_PROP_FPS) or 30
     folder.mkdir(parents=True, exist_ok=True)
     video = None
-    samples, last_ms = [], -1
+    cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+    cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+    samples, last_ms, seen, preview = [], -1, 0, None
     player = ClickPlayer(audio)
+    reader = LatestFrame(camera)
     try:
         player.stream.start()
         while not player.done:
-            ok, frame = camera.read()
-            if not ok:
-                raise RuntimeError('Cannot read a webcam frame.')
-            t = monotonic()
+            seen, t, frame = reader.next(seen)
             ms = max(int(t * 1000), last_ms + 1)
             last_ms = ms
             samples.append((t, landmarks_dict(tracker.process(frame, ms))))
@@ -85,18 +135,24 @@ def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
             preview = cv2.flip(frame, 1)
             cv2.putText(preview, f'{meter} at {bpm} BPM - conduct after the count-in', (20, 40),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-            cv2.imshow('Rhythm Vision recorder - press q to abort', preview)
+            cv2.imshow(WINDOW, preview)
             if cv2.waitKey(1) & 0xFF == ord('q'):
-                raise KeyboardInterrupt
+                break
+    except BaseException:
+        cv2.destroyAllWindows()
+        raise
     finally:
         player.stream.stop()
         player.stream.close()
+        reader.stop()
         camera.release()
         tracker.close()
         if video is not None:
             video.release()
-        cv2.destroyAllWindows()
 
+    if not player.done:  # aborted with q
+        shutil.rmtree(folder)
+        return None, preview
     clicks = player.start_time + offsets
     n_count_in = count_in_bars * BEATS_PER_BAR[meter]
     meta = {
@@ -104,6 +160,7 @@ def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
         'created': datetime.now().isoformat(timespec='seconds'),
         'model': MODEL_PATH.name, 'camera_fps': fps,
         'measured_fps': (len(samples) - 1) / (samples[-1][0] - samples[0][0]),
+        'camera_frames': reader.count,  # frames the camera delivered; the ones not tracked were skipped as stale
         # Click times are when each click reached the speakers (monotonic clock, same as frame times).
         # Bluetooth output adds delay the audio driver does not report: record with wired or built-in speakers.
         'output_latency': player.stream.latency,
@@ -112,7 +169,31 @@ def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
         'count_in_beats': clicks[:n_count_in].tolist(),
     }
     save_session(folder, meta, samples)
-    return folder
+    return folder, preview
+
+
+def wrist_missing(meta, samples):
+    """Share of frames between the first and last click without a wrist (the Phase 1 gate is under 5%)."""
+    start, end = meta['beats'][0], meta['beats'][-1]
+    frames = [f for f in motion_frames(samples) if start <= f.t <= end]
+    return sum(f.wrist is None for f in frames) / max(len(frames), 1)
+
+
+def ask_keep(preview, message):
+    """Show the last frame with `message` and the choices; return 'redo', 'keep' or 'quit'."""
+    screen = (preview * 0.4).astype(preview.dtype) if preview is not None else np.zeros((480, 640, 3), np.uint8)
+    lines = [message, 'r = record again    Enter = keep    q = quit']
+    for i, line in enumerate(lines):
+        cv2.putText(screen, line, (20, 60 + 50 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 2)
+    cv2.imshow(WINDOW, screen)
+    while True:
+        key = cv2.waitKey(0) & 0xFF
+        if key == ord('r'):
+            return 'redo'
+        if key in (13, 10):
+            return 'keep'
+        if key == ord('q'):
+            return 'quit'
 
 
 def main():
@@ -127,8 +208,26 @@ def main():
     args = parser.parse_args()
     if not MODEL_PATH.is_file():
         raise FileNotFoundError(f'Download the Holistic Landmarker model to {MODEL_PATH}')
-    folder = record(args.person, args.meter, args.bpm, args.bars, args.count_in, args.camera, args.take)
-    print(f'Saved {folder}')
+    try:
+        while True:
+            folder, preview = record(args.person, args.meter, args.bpm, args.bars, args.count_in, args.camera, args.take)
+            if folder is None:
+                message = 'Take aborted and discarded.'
+            else:
+                missing = wrist_missing(*load_session(folder))
+                verdict = 'OK' if missing < 0.05 else 'too many, consider recording again'
+                message = f'Wrist lost in {100 * missing:.1f}% of frames ({verdict}).'
+            choice = ask_keep(preview, message)
+            if choice == 'keep' and folder is not None:
+                print(f'Saved {folder}')
+                return
+            if folder is not None:
+                shutil.rmtree(folder)
+                print(f'Discarded {folder.name}')
+            if choice != 'redo':
+                return
+    finally:
+        cv2.destroyAllWindows()
 
 
 if __name__ == '__main__':
