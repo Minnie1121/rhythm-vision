@@ -6,7 +6,7 @@ We build in five phases, each closed by a test that must pass before the next st
 
 ## Status
 
-Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is in progress. Gestures, playback and visuals are not started. Per-phase progress is under Phase progress below.
+Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is next. Gestures, playback and visuals are not started. Per-phase progress is under Phase progress below.
 
 | Area | State | How it was checked |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missin
 | Gesture set draft and conducting-pattern reference | Draft | README and `reference/conducting_patterns.png` |
 | Phase 1 foundations: data shapes, smoothing, conductor-view tracking, synthetic takes, recorder, replay | Built | 36 pytest tests; real-photo check of wrist labels and mirror flip |
 | Phase 2: `rhythm.py` beat detector and tempo, `evaluate.py`, recorder upgrades, 25 recorded takes | Built | 64 pytest tests; synthetic F 0.97-0.98, BPM error ≤ 1.3%; recordings mean F 0.56-0.64 (bars 2-7, lag removed) |
+| Phase 3: `tempo.py` phase-locked loop, `meter.py`, `RhythmTracker`, hand picker fix | Built | 90 pytest tests; synthetic meter 71/72, lock 4 beats, predictions 6-15 ms; recordings meter 19/24, predictions median 28-53 ms |
 | `gestures.py`, `player.py`, `app.py`, `visuals.py` | Not started | — |
 
 ## Definitions to agree on
@@ -101,7 +102,7 @@ Five phases follow the proposal's weeks. A phase is done only when its test gate
 | --- | --- | --- | --- |
 | 1. Foundations (3) | Interfaces above; One Euro smoothing; synthetic trajectory generator from the reference patterns; recording tool that saves video, landmarks and click times | Generator produces all 4 meters at a chosen BPM; a recorded session replays with identical landmarks | Done |
 | 2. Beats and tempo (3–4) | Beat detection on the wrist; tempo estimate; offline evaluation script | Synthetic: beat F-measure ≥ 0.95 and BPM error ≤ 2%. Team recordings: F-measure ≥ 0.8 | Done (recordings gate partially met) |
-| 3. Prediction and meter (5–6) | Kalman filter or phase-locked loop; downbeat and meter templates; finger-count fallback | Meter accuracy ≥ 90% on 2/4, 3/4, 4/4 and 6/8; time-to-lock ≤ 4 beats; predicted beats within 40 ms | In progress |
+| 3. Prediction and meter (5–6) | Kalman filter or phase-locked loop; downbeat and meter templates; ~~finger-count fallback~~ (dropped, team decision Nov 2) | Meter accuracy ≥ 90% on 2/4, 3/4, 4/4 and 6/8; time-to-lock ≤ 4 beats; predicted beats within 40 ms | Done (recordings gate partially met) |
 | 4. Playback and commands (7–8) | Track picker from the conducted meter and tempo; beat-position MIDI player with FluidSynth; audio time-stretch; state machine in `app.py` | Player timing jitter ≤ 5 ms; picked track matches the conducted meter and tempo in ≥ 90% of takes | Not started |
 | 5. Integration and evaluation (9–11) | Visuals; full benchmark on all recordings; demo set | All metrics below reported; end-to-end latency measured; demo runs 10 minutes without a restart | Not started |
 
@@ -143,14 +144,14 @@ Findings:
 - Recording quality matters: the camera buffer fix and better framing raised tracking from about 20 to 27 fps and cut wrist-outside-image from a median of 11% to 1%. The tracking check still counts a wrist guessed outside the image as present; it should count it as missing.
 - The last beat of a take is never found (no frames follow it); the count-in produces extra beats unless excluded.
 
-### Phase 3: Prediction and meter (In progress)
+### Phase 3: Prediction and meter (Done, recordings gate partially met)
 
 - [x] `src/tempo.py`: phase-locked loop on a beat grid (phase pulled by each beat's error, period toward the median of the last 5 beat intervals); missed beats skipped, extra beats ignored, restart after 3 extras in a row or when the grid runs at double or half the beat
 - [x] `src/meter.py`: meter and downbeat from the drop into each beat; the true meter separates downbeat drops from the others best. Reported after 12 beats (two bars of 6/8)
 - [x] Locked state (tempo at 4 consecutive beats within ±3%) and time-to-lock; `RhythmTracker` in `rhythm.py` gives `TempoState` per frame
 - [x] `src/evaluate.py --tracking`: meter, downbeat accuracy, time-to-lock, next-beat prediction error, on synthetic takes and recordings (clicks plus the take's lag as truth, count-in clicks included)
 - [x] Gate on synthetic takes: meter 71/72, lock after 4 beats (12 with tracking noise), predictions 6-15 ms. 86 tests pass
-- [ ] Gate on recordings: meter ≥ 90%, lock ≤ 4 beats, predictions ≤ 40 ms. Not met: meter 20/24 (83%), lock median 6-17.5 beats (3 of 24 takes within 4 beats, 10 within 8, 5 never), predictions median 36-68 ms
+- [~] Gate on recordings: meter ≥ 90%, lock ≤ 4 beats, predictions ≤ 40 ms. **Partially met** (team decision, Nov 2), after the hand picker fix: meter 19/24 (79%); lock within 4 beats in 2 of 24 takes, median 9-14 beats per set; predictions median 28 ms (ruby-v2), 53 ms (Minnie), 43 ms (Ruby first set)
 - [x] Tried and reverted: a line fit through the last 12 beats for tempo and phase (meter and prediction got worse; one take locked onto double tempo); the sideways pattern added to the meter score (no gain on recordings, synthetic meter fell from 12/12 to 9/12)
 
 Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) and Ruby's first set. Findings so far: the motion carries the meter (at the end of each take the best-scoring meter is right in 8/8 of Ruby's second set and 6/8 of Minnie's); 6/8 is the weak meter (3 of the 4 misses) and is briefly called 3/4 when first reported; lock and prediction suffer from beats within a bar being uneven by up to about 20%. The sideways pattern does tell the meters apart when read at the click times (6/8 vs 3/4, 4/4 vs 2/4), but not at the detected beat times, which are 50-200 ms off.
@@ -159,10 +160,19 @@ Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) a
 
 - [x] Fixed (Nov 2): the hand picker followed the resting hand when it hung below the frame (up to 188 switches in a take; now at most 2). Guessed wrists outside the image no longer pick the hand, and a take is left out of the benchmark when the wrist is unseen in more than 20% of its frames (none is now). Recordings after the fix: meter 19/24, F 0.59-0.70, details in `AGENT_LOG_11022026.md`
 
-**Open decision for next session** (details in `AGENT_LOG_11022026.md`, "Where to resume next session"):
-1. Accept the synthetic pass and current recording numbers, close the recording gate as partially met, and move to Phase 4.
-2. Learn each beat position's offset from the grid in the tracker once the meter is known. Fitted per take, this would put 83-84% of beats within 70 ms instead of 59-69% (an upper bound).
-3. Add the finger-count fallback for the meter, so motion only confirms it.
+**Why the gate is closed as partially met.** The synthetic gates pass and the meter is right in about 4 of 5 recordings. Three detector reshapes did not transfer to held-out takes, and the finger-count fallback was dropped. Phase 4 lets the team hear whether the timing is good enough, and a meter confirmation step in the app covers the meter misses.
+
+**Known problems, to revisit if Phase 4 playback is not good enough** (details in `AGENT_LOG_11022026.md`):
+- **Meter wrong in 5 of 24 recordings.** Two pick a meter with half or double the bar (Minnie 4/4 @ 90 called 2/4, Ruby first set 3/4 @ 90 called 6/8); three never report one (ruby-v2 2/4 @ 120, Minnie 4/4 @ 120, Ruby first set 6/8 @ 90) because they never collect enough clean bars. Reporting the best guess anyway does not help (still 19/24). Cause of the missing clean bars (missed beats or grid restarts) not investigated.
+- **Slow start.** The meter needs at least 12 beats and lock takes a median of 9-14 beats, so music would start after 3-4 bars (about 6-10 s at 90 BPM), not 2.
+- **Loose timing.** Beats within a bar are uneven: the detector finds beat 1 about 50-130 ms late and the last beat 40-100 ms early, relative to the other beats. Prediction error is above 40 ms for Minnie and Ruby's first set.
+- **Tempo error** per take 1-10% against the 3% target.
+- **Small benchmark.** 24 takes from two people, no 60 BPM; one take moves meter accuracy by 4 points.
+
+**Ways to fix them later:**
+1. Learn each beat position's offset from the grid in the tracker once the meter is known (best candidate for lock and timing). Fitted per take, it would put 83-84% of beats within 70 ms instead of 59-69% (an upper bound). Relies on a correct meter, so build it after the meter confirmation step.
+2. Find why the three takes never report a meter.
+3. Record more people and 60 BPM takes, to know whether 79% is the real meter accuracy.
 
 ### Phase 4: Playback (Not started)
 
@@ -170,6 +180,7 @@ Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) a
 - [ ] Track picker: closest tempo in the conducted meter
 - [ ] `player.py`: beat-position MIDI through FluidSynth with a piano-only SoundFont (audio time-stretch on hold)
 - [ ] `app.py` states: Idle → Ready → Conducting → Playing ↔ Paused, with the start gesture
+- [ ] Meter confirmation: the app shows the detected meter (or "keep conducting" while there is none) and the user keeps it or picks another with a key or click before the track starts
 - [ ] Gate: timing jitter ≤ 5 ms; picked track matches in ≥ 90% of takes
 
 ### Phase 5: Integration and evaluation (Not started)
@@ -218,7 +229,7 @@ These targets are agreed as final. They stay fixed from phase 2 on, so results c
 | Risk | Fallback |
 | --- | --- |
 | Rule-based beat detection misses beats from beginners or children | Train the small 1D CNN or GRU from the proposal on our recordings |
-| Meter templates confuse 3/4 and 4/4 for sloppy patterns | Finger-count sign sets the meter; motion only confirms it |
+| Meter templates confuse meters for sloppy patterns (seen on recordings: 4/4 vs 2/4, 3/4 vs 6/8) | The user confirms or changes the detected meter in the app before the track starts (the finger-count sign was dropped, Nov 2) |
 | Holistic plus a gesture model is too slow on a laptop | Use our own landmark geometry for commands instead of a second model |
 | Audio time-stretch sounds bad at large tempo changes | Limit audio mode to about ±15%; use MIDI beyond that |
 | Python scheduling jitter or synth latency is too high | Schedule notes ahead from the predicted beat; measure and offset the synth delay |
