@@ -176,12 +176,13 @@ Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) a
 
 ### Phase 4: Playback (Not started)
 
-- [ ] Track catalog: meter and typical tempo per MAESTRO piece from ASAP (6/8 beats split in 3), Groove MIDI, own loops
-- [ ] Track picker: closest tempo in the conducted meter
+- [x] Track catalog, MAESTRO part (`src/catalog.py`, saved to `data/music/catalog.csv`): meter, typical tempo (6/8 in eighths: ASAP's 2 beats per bar times 3), share of steady beats and length for each ASAP segment with a single target meter. 349 tracks (4/4 182, 3/4 68, 6/8 60, 2/4 39), 283 within 40-200 BPM
+- [ ] Track catalog: Groove MIDI, own loops. Needed most for slow 6/8 (0-1 pieces within 10% of any tempo below 95 BPM) and 3/4 (1-6 pieces per tempo); 2/4 has none below 65 or above 170 BPM
+- [x] Track picker: closest tempo in the conducted meter (by ratio), steadier first, one performance per piece, typical tempo within 40-200 BPM. On the 24 recordings (tracker's meter and BPM at the end of the take): the top pick has the true meter in 19/24, and in all 19 its tempo is within 10% of the true tempo; 3 takes report no meter, 2 a wrong one
 - [ ] `player.py`: beat-position MIDI through FluidSynth with a piano-only SoundFont (audio time-stretch on hold)
 - [ ] `app.py` states: Idle → Ready → Conducting → Playing ↔ Paused, with the start gesture
 - [ ] Meter confirmation: the app shows the detected meter (or "keep conducting" while there is none) and the user keeps it or picks another with a key or click before the track starts
-- [ ] Gate: timing jitter ≤ 5 ms; picked track matches in ≥ 90% of takes
+- [ ] Gate: timing jitter ≤ 5 ms; picked track matches in ≥ 90% of takes ("matches" to agree: proposed as the true meter and a typical tempo within 10% of the true tempo; 19/24 so far, before the meter confirmation step)
 
 ### Phase 5: Integration and evaluation (Not started)
 
