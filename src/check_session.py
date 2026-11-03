@@ -1,4 +1,5 @@
-"""Check a recorded session: replay it, and report the share of conducting frames that miss the wrist.
+"""Check a recorded session: replay it, and report the share of conducting frames that miss the wrist
+(lost, or outside the camera image).
 
 Example: python src/check_session.py data/gestures/<take>
 """
@@ -6,7 +7,7 @@ Example: python src/check_session.py data/gestures/<take>
 import sys
 import tempfile
 
-from replay import load_session, motion_frames, save_session
+from replay import load_session, motion_frames, save_session, wrist_missing_share
 
 
 def main():
@@ -18,15 +19,12 @@ def main():
         meta2, samples2 = load_session(tmp)
     identical = samples == samples2 and motion_frames(samples2) == frames
 
-    start, end = meta['beats'][0], meta['beats'][-1]
-    conducting = [f for f in frames if start <= f.t <= end]
-    missed = sum(f.wrist is None for f in conducting)
-    pct = 100 * missed / len(conducting)
+    pct = 100 * wrist_missing_share(meta, frames)
 
-    print(f'frames: {len(frames)} total, {len(conducting)} while conducting')
+    print(f'frames: {len(frames)}')
     print(f'measured fps: {meta["measured_fps"]:.1f} (camera {meta["camera_fps"]:.1f})')
     print(f'replay identical: {identical}')
-    print(f'wrist missing: {missed}/{len(conducting)} = {pct:.1f}%  ->  {"PASS" if pct < 5 and identical else "FAIL"}')
+    print(f'wrist missing or outside the image: {pct:.1f}%  ->  {"PASS" if pct < 5 and identical else "FAIL"}')
 
 
 if __name__ == '__main__':

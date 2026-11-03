@@ -8,6 +8,10 @@ Examples:
     python src/evaluate.py --middle-bars --lag-correct data/gestures/*/   # also remove each take's own lag
     python src/evaluate.py --tracking                          # Phase 3 on synthetic takes: meter, lock, prediction
     python src/evaluate.py --tracking data/gestures/*/         # Phase 3 on recordings
+    python src/evaluate.py --include-all data/gestures/*/      # also score takes with the hand out of frame
+
+Recordings missing the wrist (lost, or outside the camera image) in more than MAX_WRIST_MISSING of their conducting
+frames are skipped unless --include-all is given; report both when quoting results.
 """
 
 import sys
@@ -16,8 +20,8 @@ from dataclasses import replace
 import mir_eval
 import numpy as np
 
-from config import BEATS_PER_BAR, METERS, TEMPO_BEATS
-from replay import load_session, motion_frames
+from config import BEATS_PER_BAR, MAX_WRIST_MISSING, METERS, TEMPO_BEATS
+from replay import load_session, motion_frames, wrist_missing_share
 from rhythm import RhythmTracker, detect_beats, tempo_bpm
 from synthetic import generate
 
@@ -175,19 +179,35 @@ def track_session(folder):
     return {'take': folder.name, 'true_meter': meta['meter'], 'lag': lag, **r}
 
 
+def usable_takes(folders, include_all=False):
+    """The recordings to score; takes with the hand out of frame are reported and skipped unless include_all."""
+    from pathlib import Path
+    kept = []
+    for folder in map(Path, folders):
+        meta, samples = load_session(folder)
+        missing = wrist_missing_share(meta, motion_frames(samples))
+        if missing > MAX_WRIST_MISSING and not include_all:
+            print(f'{folder.name}: excluded, wrist missing or outside the image in {100 * missing:.0f}% of frames')
+        else:
+            kept.append(folder)
+    return kept
+
+
 def main():
     args = sys.argv[1:]
     mode, lag_correct = 'all', '--lag-correct' in args
     if lag_correct:
         args.remove('--lag-correct')
+    include_all = '--include-all' in args
+    if include_all:
+        args.remove('--include-all')
     if '--tracking' in args:
         args.remove('--tracking')
         if not args:
             synthetic_tracking()
             return
-        from pathlib import Path
-        for folder in args:
-            r = track_session(Path(folder))
+        for folder in usable_takes(args, include_all):
+            r = track_session(folder)
             err = 'n/a' if r['prediction_error'] is None else f"{1000 * r['prediction_error']:.0f} ms"
             db = 'n/a' if r['downbeat_accuracy'] is None else f"{100 * r['downbeat_accuracy']:.0f}%"
             print(f"{r['take']}: meter {r['meter']} (true {r['true_meter']}), downbeats {db}, "
@@ -200,9 +220,8 @@ def main():
     if not args:
         synthetic_benchmark()
         return
-    from pathlib import Path
-    for folder in args:
-        r = evaluate_session(Path(folder), mode, lag_correct)
+    for folder in usable_takes(args, include_all):
+        r = evaluate_session(folder, mode, lag_correct)
         err = 'n/a' if r['tempo_error'] is None else f"{100 * r['tempo_error']:.1f}%"
         print(f"{r['take']}: F {r['f']:.3f}, tempo error {err}, {r['found']} beats found vs {r['clicks']} clicks, "
               f"lag {1000 * r['lag']:+.0f} ms{' (corrected)' if lag_correct else ''}")

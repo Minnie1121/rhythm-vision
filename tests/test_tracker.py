@@ -67,3 +67,26 @@ def test_pattern_shape_is_the_same_for_either_hand(left_handed):
     got = np.array([f.wrist for f in frames])
     want = np.array([f.wrist for f in take.frames])
     assert np.allclose(got, want)
+
+
+def test_guessed_wrist_outside_the_image_is_kept_for_the_conducting_hand():
+    """The bottom of a stroke can leave the frame; MediaPipe's guess still follows it, so it is kept."""
+    builder = MotionFrameBuilder()
+    assert builder.update(0.0, pose_with(right=(0.4, 1.2))).wrist == pytest.approx(conductor_view(0.4, 1.2))
+
+
+def test_resting_hand_below_the_frame_does_not_take_over():
+    """The resting hand's guessed position jumps around below the frame, and its wrist briefly lands on the
+    conducting hand when that hand crosses the body: neither may switch the tracker to the resting hand."""
+    builder = MotionFrameBuilder()
+    rng = np.random.default_rng(0)
+    sides = []
+    for ti in np.arange(0, 6, 1 / 30):
+        right = (0.4 + 0.15 * np.sin(2 * np.pi * 1.5 * ti), 0.6 + 0.1 * np.cos(2 * np.pi * 3 * ti))
+        left = (0.75 + rng.normal(0, 0.05), 1.25 + rng.normal(0, 0.1))     # guessed, below the frame
+        if int(ti * 2) % 4 == 3:                                            # now and then: on top of the right wrist
+            left = (right[0] + 0.03, right[1] + 0.03)
+        builder.update(ti, pose_with(left, right))
+        sides.append(builder.side)
+    assert set(sides) == {'right'}
+

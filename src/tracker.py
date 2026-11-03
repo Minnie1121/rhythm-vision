@@ -10,7 +10,7 @@ import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
-from config import HAND_PICK_MARGIN, HAND_PICK_WINDOW, MIN_VISIBILITY
+from config import HAND_DUPLICATE, HAND_PICK_MARGIN, HAND_PICK_MIN_MOVE, HAND_PICK_WINDOW, MIN_VISIBILITY
 from events import MotionFrame
 
 
@@ -50,12 +50,13 @@ class MotionFrameBuilder:
     The same builder runs live and on replayed recordings, so both give identical frames.
     """
 
-    def __init__(self, window=HAND_PICK_WINDOW, margin=HAND_PICK_MARGIN):
-        self.window, self.margin = window, margin
+    def __init__(self, window=HAND_PICK_WINDOW, margin=HAND_PICK_MARGIN, min_move=HAND_PICK_MIN_MOVE):
+        self.window, self.margin, self.min_move = window, margin, min_move
         self.side = 'right'
         self.history = deque()  # (t, left wrist or None, right wrist or None)
 
     def _path_length(self, index):
+        """Path of one wrist over the window; a jump across missing frames (e.g. back into view) does not count."""
         total, prev = 0.0, None
         for _, *wrists in self.history:
             point = wrists[index]
@@ -64,14 +65,26 @@ class MotionFrameBuilder:
             prev = point
         return total
 
+    def _drop_duplicate(self, left, right):
+        """When the conducting hand crosses the body, MediaPipe can put the other wrist on top of it: the other
+        wrist is then the same hand, and counts as missing."""
+        if left is not None and right is not None and math.dist(left, right) < HAND_DUPLICATE:
+            return (left, None) if self.side == 'left' else (None, right)
+        return left, right
+
     def _pick_side(self, t, left, right):
-        self.history.append((t, left, right))
+        self.history.append((t, *self._drop_duplicate(left, right)))
         while self.history and self.history[0][0] < t - self.window:
             self.history.popleft()
         moved = {'left': self._path_length(0), 'right': self._path_length(1)}
-        visible = {'left': left is not None, 'right': right is not None}
         other = 'left' if self.side == 'right' else 'right'
-        if (visible[other] and not visible[self.side]) or moved[other] > self.margin * moved[self.side]:
+        # Only clear movement switches hands: a conducting hand that drops out for a moment keeps its place (the frame
+        # is missing instead), and a resting hand's jitter is too small to take over
+        # The current hand not seen at all for a whole window (or never, as at the start) gives way to a visible one
+        index = {'left': 0, 'right': 1}
+        unseen = all(wrists[index[self.side]] is None for _, *wrists in self.history)
+        seen_other = (left, right)[index[other]] is not None
+        if moved[other] > max(self.margin * moved[self.side], self.min_move) or (unseen and seen_other):
             self.side = other
         return self.side
 
@@ -83,8 +96,14 @@ class MotionFrameBuilder:
                 return None
             return pose[index][0], pose[index][1]
 
+        def in_image(point):
+            return point if point is not None and 0 <= point[0] <= 1 and 0 <= point[1] <= 1 else None
+
         left, right = visible(POSE_LEFT_WRIST), visible(POSE_RIGHT_WRIST)
-        side = self._pick_side(t, left, right)
+        # Outside the image MediaPipe only guesses where a wrist is. A resting hand below the frame jumps around and
+        # would look like the moving hand, so guesses play no part in picking the hand; for the conducting hand the
+        # guess still follows the bottom of its stroke, so it is kept as its position.
+        side = self._pick_side(t, in_image(left), in_image(right))
         wrist = left if side == 'left' else right
         nose = visible(POSE_NOSE)
         left_handed = side == 'left'

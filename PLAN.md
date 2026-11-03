@@ -155,9 +155,13 @@ Findings:
 
 Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) and Ruby's first set. Findings so far: the motion carries the meter (at the end of each take the best-scoring meter is right in 8/8 of Ruby's second set and 6/8 of Minnie's); 6/8 is the weak meter (3 of the 4 misses) and is briefly called 3/4 when first reported; lock and prediction suffer from beats within a bar being uneven by up to about 20%. The sideways pattern does tell the meters apart when read at the click times (6/8 vs 3/4, 4/4 vs 2/4), but not at the detected beat times, which are 50-200 ms off.
 
-**Open decision for next session** (details in `AGENT_LOG_10262027.md`, "Where to resume next session"):
+- [x] Tried and reverted (Nov 2): option 2, reshaping the detector. Moving the last beat to the fastest point of its upward sweep helped the tuning set (lock within 4 beats in 4 of 8 takes instead of 1) but cost one correct meter on each held-out set, whether the last beat was picked by the size of the rise or by grid position. The start of the big drop as beat 1 fits the clicks worse than the current detector. Details in `AGENT_LOG_11022026.md`
+
+- [x] Fixed (Nov 2): the hand picker followed the resting hand when it hung below the frame (up to 188 switches in a take; now at most 2). Guessed wrists outside the image no longer pick the hand, and a take is left out of the benchmark when the wrist is unseen in more than 20% of its frames (none is now). Recordings after the fix: meter 19/24, F 0.59-0.70, details in `AGENT_LOG_11022026.md`
+
+**Open decision for next session** (details in `AGENT_LOG_11022026.md`, "Where to resume next session"):
 1. Accept the synthetic pass and current recording numbers, close the recording gate as partially met, and move to Phase 4.
-2. Reshape the beat detector so beats sit closer to the click (start of the big drop as beat 1, start of the upward sweep as the last beat).
+2. Learn each beat position's offset from the grid in the tracker once the meter is known. Fitted per take, this would put 83-84% of beats within 70 ms instead of 59-69% (an upper bound).
 3. Add the finger-count fallback for the meter, so motion only confirms it.
 
 ### Phase 4: Playback (Not started)

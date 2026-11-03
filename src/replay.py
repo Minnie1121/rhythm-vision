@@ -29,3 +29,12 @@ def motion_frames(samples):
     """Rebuild MotionFrames with the same builder the live tracker uses."""
     builder = MotionFrameBuilder()
     return [builder.update(t, landmarks) for t, landmarks in samples]
+
+
+def wrist_missing_share(meta, frames):
+    """Share of the frames between the first and last click without a seen wrist: lost by the tracker, or outside the
+    camera image (MediaPipe only guesses those)."""
+    start, end = meta['beats'][0], meta['beats'][-1]
+    conducting = [f for f in frames if start <= f.t <= end]
+    unseen = [f.wrist is None or not (0 <= f.wrist[0] <= 1 and 0 <= f.wrist[1] <= 1) for f in conducting]
+    return sum(unseen) / max(len(conducting), 1)

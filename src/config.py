@@ -13,6 +13,10 @@ BEATS_PER_BAR = {'2/4': 2, '3/4': 3, '4/4': 4, '6/8': 6}  # 6/8 is conducted in 
 MIN_VISIBILITY = 0.5        # pose landmarks below this are treated as missing
 HAND_PICK_WINDOW = 1.0      # seconds of motion compared when choosing the conducting hand
 HAND_PICK_MARGIN = 1.5      # the other hand must move this many times more to take over
+HAND_PICK_MIN_MOVE = 0.1    # image units of path within HAND_PICK_WINDOW the other hand needs to take over
+HAND_DUPLICATE = 0.1        # image units: the other wrist this close to the conducting one is the same hand
+MAX_WRIST_MISSING = 0.2     # takes missing the wrist (lost, or outside the image) in more of their conducting frames
+                            # are left out of the benchmark
 
 # One Euro filter for the conducting wrist (normalized image units). Chosen on synthetic takes: a high beta keeps
 # the bottom of each bounce on time (+2 ms mean vs unfiltered; beta 1 added 22 ms) and cuts jitter at rest by ~45%.

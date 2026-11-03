@@ -1,7 +1,9 @@
 import numpy as np
+import pytest
 
 from record import SAMPLE_RATE, click_track
-from replay import load_session, motion_frames, save_session
+from events import MotionFrame
+from replay import load_session, motion_frames, save_session, wrist_missing_share
 from tracker import MotionFrameBuilder
 from test_tracker import image_take
 from synthetic import generate
@@ -32,3 +34,14 @@ def test_click_track():
         start = int(round(offset * SAMPLE_RATE))
         assert np.all(audio[max(start - 10 * ms, 0):start] == 0)   # silent just before each click
         assert np.abs(audio[start:start + 2 * ms]).max() > 0.3        # and loud right at it
+
+
+def test_wrist_missing_share_counts_lost_and_out_of_frame_wrists_while_conducting():
+    """Only frames between the first and last click count; a wrist outside the image is a guess, so not seen."""
+    meta = {'beats': [1.0, 2.0]}
+    frames = [MotionFrame(t=0.5, wrist=None, head=None),             # before conducting: ignored
+              MotionFrame(t=1.0, wrist=(0.5, 0.5), head=None),
+              MotionFrame(t=1.4, wrist=None, head=None),
+              MotionFrame(t=1.6, wrist=(0.5, -0.1), head=None),      # below the image
+              MotionFrame(t=2.0, wrist=(0.2, 0.9), head=None)]
+    assert wrist_missing_share(meta, frames) == 0.5

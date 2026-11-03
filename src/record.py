@@ -1,5 +1,7 @@
 """Record a conducting session along to a click track: video, landmarks, and exact click times.
 
+A 3, 2, 1 countdown over the live camera comes first (nothing is recorded during it), then the count-in clicks.
+
 After each take the window shows how many frames lost the wrist; press r to discard the take and record it again,
 Enter to keep it, or q to discard it and quit.
 
@@ -17,11 +19,12 @@ import numpy as np
 import sounddevice as sd
 
 from config import BEATS_PER_BAR, GESTURES_DIR, METERS
-from replay import load_session, motion_frames, save_session
+from replay import load_session, motion_frames, save_session, wrist_missing_share
 from tracker import MODEL_PATH, HolisticTracker, landmarks_dict
 
 
 SAMPLE_RATE = 48000
+COUNTDOWN = 3       # seconds of 3, 2, 1 on screen before the clicks start
 WINDOW = 'Rhythm Vision recorder - press q to abort'
 
 
@@ -101,6 +104,27 @@ class LatestFrame:
         self.thread.join(timeout=1)
 
 
+def countdown(reader, title, seconds=COUNTDOWN):
+    """Show the live camera with a 3, 2, 1 countdown before the clicks start; nothing is recorded yet.
+    Return False if q was pressed."""
+    seen, end = 0, monotonic() + seconds
+    while (left := end - monotonic()) > 0:
+        seen, _, frame = reader.next(seen)
+        screen = cv2.flip(frame, 1)
+        height, width = screen.shape[:2]
+        number = str(int(np.ceil(left)))
+        size, thickness = height / 80, max(2, height // 60)
+        (w, h), _ = cv2.getTextSize(number, cv2.FONT_HERSHEY_SIMPLEX, size, thickness)
+        cv2.putText(screen, number, ((width - w) // 2, (height + h) // 2), cv2.FONT_HERSHEY_SIMPLEX, size,
+                    (0, 255, 255), thickness)
+        cv2.putText(screen, f'{title} - get ready, the count-in follows', (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                    (0, 255, 255), 2)
+        cv2.imshow(WINDOW, screen)
+        if cv2.waitKey(1) & 0xFF == ord('q'):
+            return False
+    return True
+
+
 def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
     audio, offsets, downbeat = click_track(meter, bpm, bars, count_in_bars)
     name = take or f'{person}_{meter.replace("/", "-")}_{bpm}bpm_{datetime.now():%Y%m%d-%H%M%S}'
@@ -122,8 +146,10 @@ def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
     player = ClickPlayer(audio)
     reader = LatestFrame(camera)
     try:
-        player.stream.start()
-        while not player.done:
+        started = countdown(reader, f'{meter} at {bpm} BPM')
+        if started:
+            player.stream.start()
+        while started and not player.done:
             seen, t, frame = reader.next(seen)
             ms = max(int(t * 1000), last_ms + 1)
             last_ms = ms
@@ -172,17 +198,10 @@ def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
     return folder, preview
 
 
-def wrist_missing(meta, samples):
-    """Share of frames between the first and last click without a wrist (the Phase 1 gate is under 5%)."""
-    start, end = meta['beats'][0], meta['beats'][-1]
-    frames = [f for f in motion_frames(samples) if start <= f.t <= end]
-    return sum(f.wrist is None for f in frames) / max(len(frames), 1)
-
-
 def ask_keep(preview, message):
     """Show the last frame with `message` and the choices; return 'redo', 'keep' or 'quit'."""
     screen = (preview * 0.4).astype(preview.dtype) if preview is not None else np.zeros((480, 640, 3), np.uint8)
-    lines = [message, 'r = record again    Enter = keep    q = quit']
+    lines = message.split('\n') + ['r = record again    Enter = keep    q = quit']
     for i, line in enumerate(lines):
         cv2.putText(screen, line, (20, 60 + 50 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 2)
     cv2.imshow(WINDOW, screen)
@@ -214,9 +233,10 @@ def main():
             if folder is None:
                 message = 'Take aborted and discarded.'
             else:
-                missing = wrist_missing(*load_session(folder))
+                meta, samples = load_session(folder)
+                missing = wrist_missing_share(meta, motion_frames(samples))
                 verdict = 'OK' if missing < 0.05 else 'too many, consider recording again'
-                message = f'Wrist lost in {100 * missing:.1f}% of frames ({verdict}).'
+                message = f'Wrist lost or out of frame in {100 * missing:.1f}% of frames ({verdict}).'
             choice = ask_keep(preview, message)
             if choice == 'keep' and folder is not None:
                 print(f'Saved {folder}')
