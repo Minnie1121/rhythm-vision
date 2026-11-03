@@ -43,6 +43,23 @@ RESTART_BEATS = 5           # a restarted grid takes its period from the median 
 LOCK_BEATS = 4              # locked when the tempo at this many consecutive beats ...
 LOCK_TOLERANCE = 0.03       # ... stays within this share of their median
 
+# Playback (player.py)
+PLAYER_SAMPLE_RATE = 48000
+PLAYER_BLOCK = 512          # samples per audio callback (about 11 ms)
+PLAYER_GAIN = 0.8           # FluidSynth master gain (its default 0.2 is quiet)
+PLAYER_LATENCY = 'low'      # sound card buffering asked of PortAudio; 'high' measured 192 ms on the team laptop
+PLAYER_HOST_API = 'Windows WASAPI'  # used when present: 22 ms output latency vs 107 ms (MME, the default)
+PLAYER_CORRECT_BEATS = 1.0  # the music closes a gap to the conductor's beat grid over this many beats
+PLAYER_MAX_ERROR = 1.0      # beats: a bigger gap moves the music's anchor instead (it keeps playing from where it is)
+
+PLAYER_LEAD_BEATS = 1.0     # the music's first note comes at least this many beats after it is confirmed
+
+# App states (app.py)
+START_HOLD = 0.5            # s the raised hand must be held still to start
+START_STILL = 0.03          # image units: "still" means within this distance of its mean position
+PAUSE_AFTER_BEATS = 3       # beat periods without a detected beat after which the music pauses
+PAUSE_TO_IDLE = 10.0        # s paused after which the app goes back to Idle
+
 # Meter (meter.py)
 METER_HISTORY_BARS = 4      # bars of each candidate meter compared
 METER_MIN_BARS = 2          # complete bars needed before a meter is reported

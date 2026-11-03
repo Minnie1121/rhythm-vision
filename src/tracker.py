@@ -18,6 +18,7 @@ MODEL_PATH = Path(__file__).resolve().parents[1] / 'data/models/holistic_landmar
 
 # Pose landmark indices; MediaPipe names them from the person's own point of view
 POSE_NOSE, POSE_LEFT_WRIST, POSE_RIGHT_WRIST = 0, 15, 16
+POSE_LEFT_SHOULDER, POSE_RIGHT_SHOULDER = 11, 12
 
 
 def landmarks_dict(result):
@@ -106,12 +107,14 @@ class MotionFrameBuilder:
         side = self._pick_side(t, in_image(left), in_image(right))
         wrist = left if side == 'left' else right
         nose = visible(POSE_NOSE)
+        shoulder = visible(POSE_LEFT_SHOULDER if side == 'left' else POSE_RIGHT_SHOULDER)
         left_handed = side == 'left'
         return MotionFrame(
             t=t,
             wrist=conductor_view(*wrist, left_handed) if wrist else None,
             head=conductor_view(*nose, left_handed) if nose else None,
             hands={label: landmarks[f'{label}_hand'] for label in ('left', 'right') if landmarks[f'{label}_hand']},
+            shoulder=conductor_view(*shoulder, left_handed) if shoulder else None,
         )
 
 

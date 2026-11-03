@@ -116,6 +116,65 @@ def load_maestro_asap(maestro_dest=MAESTRO_DIR, asap_dest=ASAP_DIR):
         pd.read_csv(csv_path), on=['audio_filename', 'midi_filename'], how='left', validate='many_to_one')
 
 
+# Playback: FluidSynth and a piano SoundFont, kept under data/ (not in git)
+TOOLS_DIR = MUSIC_DIR.parent / 'tools'
+SOUNDFONT_DIR = MUSIC_DIR.parent / 'soundfonts'
+FLUIDSYNTH_VERSION = '2.6.1'
+FLUIDSYNTH_URL = (f'https://github.com/FluidSynth/fluidsynth/releases/download/v{FLUIDSYNTH_VERSION}/'
+                  f'fluidsynth-v{FLUIDSYNTH_VERSION}-win10-x64-cpp11.zip')
+# FreePats "Upright Piano KW", CC0 1.0 public domain dedication: https://freepats.zenvoid.org/Piano/
+SOUNDFONT_NAME = 'UprightPianoKW-SF2-20220221'
+SOUNDFONT_URL = f'https://freepats.zenvoid.org/Piano/UprightPianoKW/{SOUNDFONT_NAME}.7z'
+SOUNDFONT_PATH = SOUNDFONT_DIR / SOUNDFONT_NAME / 'UprightPianoKW-20220221.sf2'
+
+
+def _download(url, path):
+    partial = path.with_suffix('.part')
+    with httpx.stream('GET', url, follow_redirects=True) as r, open(partial, 'wb') as out:
+        r.raise_for_status()
+        for chunk in r.iter_bytes():
+            out.write(chunk)
+    partial.replace(path)
+
+
+def download_fluidsynth(dest=TOOLS_DIR):
+    """Download the FluidSynth Windows build; return its bin folder (holding libfluidsynth-3.dll).
+
+    Elsewhere install FluidSynth with the system's package manager (macOS: brew install fluid-synth;
+    Linux: apt install libfluidsynth3) and this returns None.
+    """
+    import platform
+    if platform.system() != 'Windows':
+        return None
+    bin_dir = Path(dest) / 'fluidsynth' / f'fluidsynth-v{FLUIDSYNTH_VERSION}-win10-x64-cpp11' / 'bin'
+    if not bin_dir.is_dir():
+        archive = Path(dest) / 'fluidsynth.zip'
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        _download(FLUIDSYNTH_URL, archive)
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(Path(dest) / 'fluidsynth')
+        archive.unlink()
+    return bin_dir
+
+
+def download_soundfont(dest=SOUNDFONT_DIR):
+    """Download and unpack the piano SoundFont; return the .sf2 path."""
+    import os
+    import subprocess
+    path = Path(dest) / SOUNDFONT_NAME / SOUNDFONT_PATH.name
+    if not path.is_file():
+        archive = Path(dest) / f'{SOUNDFONT_NAME}.7z'
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        _download(SOUNDFONT_URL, archive)
+        # bsdtar reads 7z: built into Windows 10+ as System32\\tar.exe, and the default tar on macOS
+        tar = Path(os.environ['SystemRoot']) / 'System32' / 'tar.exe' if os.name == 'nt' else 'tar'
+        subprocess.run([str(tar), '-xf', archive.name], cwd=archive.parent, check=True)
+        archive.unlink()
+    return path
+
+
 if __name__ == '__main__':
     csv_path, midi_root = download_maestro_midi()
     print(f'MAESTRO metadata: {csv_path}\nMAESTRO MIDI: {midi_root}')
+    print(f'FluidSynth: {download_fluidsynth() or "install with the system package manager"}')
+    print(f'SoundFont: {download_soundfont()}')

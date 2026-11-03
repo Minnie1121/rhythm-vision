@@ -8,6 +8,7 @@ Examples:
     python src/evaluate.py --middle-bars --lag-correct data/gestures/*/   # also remove each take's own lag
     python src/evaluate.py --tracking                          # Phase 3 on synthetic takes: meter, lock, prediction
     python src/evaluate.py --tracking data/gestures/*/         # Phase 3 on recordings
+    python src/evaluate.py --playback data/gestures/*/         # Phase 4: picked track, and music beats vs clicks
     python src/evaluate.py --include-all data/gestures/*/      # also score takes with the hand out of frame
 
 Recordings missing the wrist (lost, or outside the camera image) in more than MAX_WRIST_MISSING of their conducting
@@ -179,6 +180,83 @@ def track_session(folder):
     return {'take': folder.name, 'true_meter': meta['meter'], 'lag': lag, **r}
 
 
+class OfflinePlayer:
+    """Stands in for player.Player: renders blocks as a sound card with `latency` would, as time advances."""
+
+    def __init__(self, score, clock, now, latency=0.022, block=512):
+        from player import Renderer
+        self.renderer, self.latency, self.block = Renderer(score, clock), latency, block
+        self.next_t = now + latency     # the first block sounds one output latency after it is asked for
+        self.positions = []             # (time, music beat position) at each block end
+
+    def start(self):
+        return self.next_t
+
+    def stop(self):
+        self.renderer.close()
+
+    def advance(self, now):
+        """Render every block the sound card would have asked for by `now`."""
+        rate = self.renderer.sample_rate
+        while self.next_t - self.latency <= now:
+            self.renderer.render(self.next_t, self.block)
+            if self.renderer.p is not None:
+                self.positions.append((self.next_t + self.block / rate, self.renderer.p))
+            self.next_t += self.block / rate
+
+
+def playback_session(folder, tempo_tolerance=0.1):
+    """Phase 4 on a recording: the app plays along with the take, offline.
+
+    A simulated user confirms the meter as soon as the tracker reports one (or after 16 beats without one): the
+    track the app picks from the tracker's own meter and tempo is checked against the true meter and tempo (the gate),
+    then the user plays the true meter, as the confirmation step allows, and each music beat is compared with the
+    click it falls nearest to (clicks shifted by the take's lag, as in track_session).
+    """
+    from app import METER_KEYS, Session
+    from catalog import pick_tracks
+    meta, samples = load_session(folder)
+    start = samples[0][0]
+    frames = [replace(frame, t=frame.t - start) for frame in motion_frames(samples)]
+    meter, per_bar = meta['meter'], BEATS_PER_BAR[meta['meter']]
+    players = []
+    session = Session(make_player=lambda score, clock: players.append(OfflinePlayer(score, clock, now)) or players[-1])
+    session.state, session.tracker = 'ready', RhythmTracker()      # recordings have no start gesture
+    pick = None
+    for frame in frames:
+        now = frame.t
+        if players and session.player is not None:
+            players[-1].advance(now)
+        session.update(frame)
+        tracker = session.tracker
+        if session.state == 'conducting' and tracker.pll.period and (tracker.meter_name or len(tracker.meter.drops) >= 16):
+            if tracker.meter_name:
+                top = pick_tracks(session.catalog, tracker.meter_name, tracker.pll.bpm, n=1).iloc[0]
+                pick = {'meter': top.meter, 'bpm': top.bpm,
+                        'match': top.meter == meter and abs(top.bpm / meta['bpm'] - 1) <= tempo_tolerance}
+            session.key({v: k for k, v in METER_KEYS.items()}[meter], now)
+    result = {'take': folder.name, 'pick': pick, 'music_beats': 0}
+    if not players or not players[-1].positions:
+        return result
+    found = np.array([event.t for event in detect_beats(frames)])
+    lag = take_lag((np.array(meta['beats']) - start)[per_bar:-per_bar], found)
+    clicks = np.concatenate([meta['count_in_beats'], meta['beats']]) - start + lag
+    downbeats = np.concatenate([meta['count_in_beats'][::per_bar], meta['downbeats']]) - start + lag
+    t, position = np.array(players[-1].positions).T
+    beats = np.arange(np.ceil(position[0]), np.floor(position[-1]) + 1)
+    times = np.interp(beats, position, t)       # when the music reaches each whole beat
+    keep = times <= clicks[-1] + 0.1
+    beats, times = beats[keep], times[keep]
+    if not len(times):
+        return result
+    period = np.median(np.diff(clicks))
+    errors = np.array([x - clicks[np.argmin(np.abs(clicks - x))] for x in times])
+    on_downbeat = [np.min(np.abs(downbeats - x)) < period / 2 for x, b in zip(times, beats) if b % per_bar == 0]
+    return {**result, 'music_beats': len(times), 'start': float(times[0] - clicks[len(meta['count_in_beats'])]),
+            'errors': errors, 'downbeats_right': float(np.mean(on_downbeat)) if on_downbeat else None,
+            'events_late': int(np.sum(players[-1].renderer.timing_errors() > 0.001))}
+
+
 def usable_takes(folders, include_all=False):
     """The recordings to score; takes with the hand out of frame are reported and skipped unless include_all."""
     from pathlib import Path
@@ -201,6 +279,26 @@ def main():
     include_all = '--include-all' in args
     if include_all:
         args.remove('--include-all')
+    if '--playback' in args:
+        args.remove('--playback')
+        rows = [playback_session(folder) for folder in usable_takes(args, include_all)]
+        for r in rows:
+            pick = r['pick']
+            pick = 'no meter' if pick is None else f"{pick['meter']} {pick['bpm']:.0f} BPM {'(match)' if pick['match'] else '(NO MATCH)'}"
+            if not r['music_beats']:
+                print(f"{r['take']}: picked {pick}; no music beats inside the take")
+                continue
+            e = 1000 * np.abs(r['errors'])
+            db = 'n/a' if r['downbeats_right'] is None else f"{100 * r['downbeats_right']:.0f}%"
+            print(f"{r['take']}: picked {pick}; music from {r['start']:.1f} s, {r['music_beats']} beats, "
+                  f"median error {np.median(e):.0f} ms, {100 * np.mean(e <= 50):.0f}% within 50 ms, downbeats {db}")
+        played = [r for r in rows if r['music_beats']]
+        if played:
+            e = 1000 * np.abs(np.concatenate([r['errors'] for r in played]))
+            print(f"\nPicked track matches (meter, tempo within 10%): {sum(bool(r['pick'] and r['pick']['match']) for r in rows)}/{len(rows)}; "
+                  f"music beats: median error {np.median(e):.0f} ms, {100 * np.mean(e <= 50):.0f}% within 50 ms; downbeats right in "
+                  f"{sum(r['downbeats_right'] == 1 for r in played)}/{len(played)} takes; median start {np.median([r['start'] for r in played]):.1f} s")
+        return
     if '--tracking' in args:
         args.remove('--tracking')
         if not args:

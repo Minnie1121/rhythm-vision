@@ -10,6 +10,7 @@ class MotionFrame:
     wrist: tuple[float, float] | None         # conducting hand
     head: tuple[float, float] | None
     hands: dict = field(default_factory=dict)  # MediaPipe hand label -> 21 (x, y, z) image-space landmarks
+    shoulder: tuple[float, float] | None = None  # shoulder on the conducting hand's side
 
 
 @dataclass

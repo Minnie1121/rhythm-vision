@@ -6,7 +6,7 @@ We build in five phases, each closed by a test that must pass before the next st
 
 ## Status
 
-Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is next. Gestures, playback and visuals are not started. Per-phase progress is under Phase progress below.
+Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Gestures and visuals are not started. Per-phase progress is under Phase progress below.
 
 | Area | State | How it was checked |
 | --- | --- | --- |
@@ -18,7 +18,8 @@ Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missin
 | Phase 1 foundations: data shapes, smoothing, conductor-view tracking, synthetic takes, recorder, replay | Built | 36 pytest tests; real-photo check of wrist labels and mirror flip |
 | Phase 2: `rhythm.py` beat detector and tempo, `evaluate.py`, recorder upgrades, 25 recorded takes | Built | 64 pytest tests; synthetic F 0.97-0.98, BPM error ≤ 1.3%; recordings mean F 0.56-0.64 (bars 2-7, lag removed) |
 | Phase 3: `tempo.py` phase-locked loop, `meter.py`, `RhythmTracker`, hand picker fix | Built | 90 pytest tests; synthetic meter 71/72, lock 4 beats, predictions 6-15 ms; recordings meter 19/24, predictions median 28-53 ms |
-| `gestures.py`, `player.py`, `app.py`, `visuals.py` | Not started | — |
+| Phase 4: `catalog.py`, `player.py` (FluidSynth), `app.py` states and meter confirmation | Built, runs live | 101 pytest tests; note placement within 0.01 ms; played along with all 24 recordings offline (`evaluate.py --playback`) |
+| `gestures.py`, `visuals.py` | Not started | — |
 
 ## Definitions to agree on
 
@@ -174,15 +175,20 @@ Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) a
 2. Find why the three takes never report a meter.
 3. Record more people and 60 BPM takes, to know whether 79% is the real meter accuracy.
 
-### Phase 4: Playback (Not started)
+### Phase 4: Playback (In progress)
 
 - [x] Track catalog, MAESTRO part (`src/catalog.py`, saved to `data/music/catalog.csv`): meter, typical tempo (6/8 in eighths: ASAP's 2 beats per bar times 3), share of steady beats and length for each ASAP segment with a single target meter. 349 tracks (4/4 182, 3/4 68, 6/8 60, 2/4 39), 283 within 40-200 BPM
 - [ ] Track catalog: Groove MIDI, own loops. Needed most for slow 6/8 (0-1 pieces within 10% of any tempo below 95 BPM) and 3/4 (1-6 pieces per tempo); 2/4 has none below 65 or above 170 BPM
 - [x] Track picker: closest tempo in the conducted meter (by ratio), steadier first, one performance per piece, typical tempo within 40-200 BPM. On the 24 recordings (tracker's meter and BPM at the end of the take): the top pick has the true meter in 19/24, and in all 19 its tempo is within 10% of the true tempo; 3 takes report no meter, 2 a wrong one
-- [ ] `player.py`: beat-position MIDI through FluidSynth with a piano-only SoundFont (audio time-stretch on hold)
-- [ ] `app.py` states: Idle → Ready → Conducting → Playing ↔ Paused, with the start gesture
-- [ ] Meter confirmation: the app shows the detected meter (or "keep conducting" while there is none) and the user keeps it or picks another with a key or click before the track starts
-- [ ] Gate: timing jitter ≤ 5 ms; picked track matches in ≥ 90% of takes ("matches" to agree: proposed as the true meter and a typical tempo within 10% of the true tempo; 19/24 so far, before the meter confirmation step)
+- [x] `player.py`: beat-position MIDI through FluidSynth (2.6.1, FreePats Upright Piano KW, CC0); notes and pedal as beat positions from ASAP's beats (6/8 split in 3), notes of another piece in the same file left out. Audio is rendered in the sound card callback with each event at its own sample; the music follows the tracker's beat grid without going backward, closing gaps over one beat. WASAPI on Windows: 22 ms output latency (MME 107 ms). Audio time-stretch on hold
+- [x] `evaluate.py --playback`: the app plays along with each recording offline (simulated 22 ms sound card) and reports the picked track and how the music's beats sit against the clicks
+- [x] `app.py` states: Idle → Ready → Conducting → Playing ↔ Paused, with the start gesture (wrist above the shoulder, still for 0.5 s; `MotionFrame` gained `shoulder`); pause after 3 beat periods without a beat, Idle after 10 s paused; `--replay <take>` runs it on a recording. Run live by the team with the webcam: music plays after Enter (Nov 2)
+- [x] Meter confirmation: the app shows the detected meter and tempo; Enter plays the detected meter, 2/3/4/6 plays 2/4, 3/4, 4/4 or 6/8. The music starts on the next downbeat at least a beat ahead
+- [ ] Gate: timing jitter ≤ 5 ms; picked track matches in ≥ 90% of takes ("matches" to agree: proposed as the true meter and a typical tempo within 10% of the true tempo)
+  - Jitter: **met for note placement** (every event within 0.01 ms of its target on the audio clock; no underruns in silent live runs). The sound card's own timing reports scatter 1.3 ms (MME) to 6 ms (WASAPI), which the player averages out; true end-to-end timing is measured in Phase 5 with the slow-motion video
+  - Picked track: **not met.** Picked when the app first shows a meter: 11/24. At the end of each 8-bar take: 19/24. The early meter is often wrong (3/4 shown as 2/4, 6/8 as 3/4 or 4/4); the confirmation step lets the user correct it
+
+**Playing along with the recordings** (a simulated user confirms the true meter as soon as one is shown; music beats against the clicks shifted by each take's lag): the music starts a median 6.6 s after the first conducted beat; music beats are a median 59 ms from the click, 46% within 50 ms; downbeats land on true downbeats in 14 of 22 takes (the others start on a wrong beat of the bar and stay there: the downbeat estimate is weak when the meter is first shown); 2 takes are too short for any music. The 8-bar recordings are too short to test waiting longer before starting.
 
 ### Phase 5: Integration and evaluation (Not started)
 
@@ -239,6 +245,6 @@ These targets are agreed as final. They stay fixed from phase 2 on, so results c
 ## Open decisions
 
 - [ ] Time-stretch library for audio mode: on hold
-- [x] SoundFont for FluidSynth: a piano-only SoundFont (Groove MIDI drums would need a second, drum SoundFont)
+- [x] SoundFont for FluidSynth: a piano-only SoundFont (Groove MIDI drums would need a second, drum SoundFont). Chosen Nov 2: FreePats "Upright Piano KW" (CC0, 54 MiB SF2), with FluidSynth 2.6.1; both fetched by `download_fluidsynth()` and `download_soundfont()` in `src/music_data.py` into `data/` (not in git)
 - [x] Final metric targets, agreed before phase 2
 - [x] Owners for each phase

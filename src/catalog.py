@@ -8,6 +8,7 @@ Examples:
     python src/catalog.py 3/4 90           # the best tracks for 3/4 conducted at 90 BPM
 """
 
+import functools
 import sys
 
 import numpy as np
@@ -60,6 +61,20 @@ def load_catalog(path=CATALOG_PATH):
         path.parent.mkdir(parents=True, exist_ok=True)
         build_catalog().to_csv(path, index=False)
     return pd.read_csv(path)
+
+
+@functools.cache
+def asap_segments():
+    """ASAP segments, read once per run (reading the annotations takes about half a second)."""
+    return tuple(load_maestro_beats())
+
+
+def track_segment(track, segments=None):
+    """The ASAP segment (beats and downbeats) of a catalog row: same MIDI file, same first beat."""
+    for segment in asap_segments() if segments is None else segments:
+        if segment['midi_filename'] == track.midi_filename and abs(segment['beats'][0] - track.start) < 1e-6:
+            return segment
+    raise KeyError(f'no ASAP segment for {track.midi_filename} starting at {track.start}')
 
 
 def pick_tracks(catalog, meter, bpm, n=5, bpm_range=TEMPO_RANGE):
