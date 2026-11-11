@@ -90,3 +90,26 @@ def test_resting_hand_below_the_frame_does_not_take_over():
         sides.append(builder.side)
     assert set(sides) == {'right'}
 
+
+
+def test_hand_busy_with_the_volume_never_becomes_the_conducting_hand():
+    from tracker import MotionFrameBuilder
+    pose = [[0.5, 0.5, 0.0, 1.0] for _ in range(33)]
+
+    def landmarks(t):
+        p = [row[:] for row in pose]
+        p[15] = [0.7 + 0.2 * np.sin(6 * t), 0.5, 0.0, 1.0]     # left wrist moving a lot
+        p[16] = [0.3, 0.5, 0.0, 1.0]                            # right wrist still
+        return {'pose': p, 'left_hand': None, 'right_hand': None}
+
+    builder = MotionFrameBuilder()
+    builder.keep_off = 'left'
+    sides = []
+    for t in np.arange(0, 2, 1 / 30):
+        builder.update(t, landmarks(t))
+        sides.append(builder.side)
+    assert set(sides) == {'right'}
+    builder.keep_off = None
+    for t in np.arange(2, 3, 1 / 30):
+        builder.update(t, landmarks(t))
+    assert builder.side == 'left'                               # let go: the moving hand conducts again

@@ -188,6 +188,7 @@ class OfflinePlayer:
         self.renderer, self.latency, self.block = Renderer(score, clock), latency, block
         self.next_t = now + latency     # the first block sounds one output latency after it is asked for
         self.positions = []             # (time, music beat position) at each block end
+        self.volume = 1.0               # set by the volume fader; not applied offline
 
     def start(self):
         return self.next_t

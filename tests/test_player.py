@@ -99,3 +99,16 @@ def test_renderer_places_each_note_at_its_sample_and_is_silent_before_the_start(
     assert np.abs(renderer.timing_errors()).max() < 1 / 48000 + 1e-9
     onset = np.argmax(np.abs(audio).max(1) > 1e-3) / 48000 + 0.1
     assert onset == pytest.approx(0.2, abs=0.005)           # the first note sounds at its beat
+
+
+def test_conductor_clock_lines_up_with_a_new_grid_by_whole_beats():
+    clock = ConductorClock()
+    clock.set_grid(0, 0.0, 0.5, 1)
+    clock.start(0.0, 0)
+    for t in np.arange(0, 2, 0.01):
+        clock.position(t)
+    clock.set_grid(0, 2.15, 0.4, 2)                         # a new tempo, its beats 0.15 s off the music's
+    for t in np.arange(2, 4, 0.01):
+        p = clock.position(t)
+    grid = clock.grid_position(4 - 0.01)
+    assert abs((p - grid) - round(p - grid)) < 0.01         # music beats fall on the new grid's beats

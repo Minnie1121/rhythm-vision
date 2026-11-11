@@ -1,0 +1,152 @@
+import numpy as np
+
+from events import MotionFrame
+from gestures import PalmGesture, is_open_palm
+
+SHOULDER = (0.5, 0.5)       # conductor view, y up
+
+
+def hand(x=0.3, y=0.4, open_=True, spread=True):
+    """21 image-space landmarks of a hand pointing up. Open: straight fingers fanned out (or side by side with
+    `spread=False`) and the thumb out; closed: each fingertip folded back below its middle joint."""
+    points = [[x, y, 0.0]] * 21
+    angles = (-24, -8, 8, 24) if spread else (-3, -1, 1, 3)
+    for k, (dx, a) in enumerate(zip((-0.03, -0.01, 0.01, 0.03), angles)):
+        base = (x + dx, y - 0.06)
+        ux, uy = np.sin(np.radians(a)), -np.cos(np.radians(a))
+        for joint, length in zip(range(5 + 4 * k, 9 + 4 * k), (0.0, 0.03, 0.05, 0.07)):
+            points[joint] = [base[0] + ux * length, base[1] + uy * length, 0.0]
+        if not open_:
+            points[8 + 4 * k] = [base[0], base[1] + 0.01, 0.0]
+    thumb = -70 if spread else -20
+    for joint, length in zip((1, 2, 3, 4), (0.01, 0.02, 0.035, 0.05)):
+        points[joint] = [x - 0.02 + np.sin(np.radians(thumb)) * length, y - 0.02 - np.cos(np.radians(thumb)) * length, 0.0]
+    return points
+
+
+def frames(seconds, t0=0.0, side='left', **kw):
+    return [MotionFrame(t=t0 + t, wrist=(0.5, 0.5), head=None, hands={side: hand(**kw)}, shoulder=SHOULDER)
+            for t in np.arange(0, seconds, 1 / 30)]
+
+
+def fired(gesture, seq):
+    return [f.t for f in seq if gesture.update(f)]
+
+
+def test_open_and_closed_hands():
+    assert is_open_palm(hand())
+    assert not is_open_palm(hand(open_=False))
+    assert not is_open_palm(hand(spread=False))                 # straight fingers side by side are not enough
+    together = hand()
+    index = np.subtract(together[8][:2], together[5][:2])      # spread fingers, thumb held along the index
+    together[4] = [*(np.add(together[2][:2], 0.6 * index)), 0.0]
+    assert not is_open_palm(together)
+
+
+def test_palm_fires_once_per_hold_after_being_held_still():
+    gesture = PalmGesture()
+    assert not fired(gesture, frames(0.3))                      # not held long enough
+    times = fired(PalmGesture(), frames(3.0))
+    assert len(times) == 1 and 0.3 < times[0] < 0.5             # a long hold is one command
+    assert not fired(PalmGesture(), frames(1.0, open_=False))   # a fist
+    assert not fired(PalmGesture(), frames(1.0, spread=False))  # fingers together
+    assert not fired(PalmGesture(), frames(1.0, y=0.9))         # hand low, far below the shoulder
+
+
+def test_palm_fires_again_after_it_was_lowered():
+    gesture = PalmGesture()
+    seq = frames(1.5) + [MotionFrame(t=1.5 + t, wrist=None, head=None, shoulder=SHOULDER)
+                         for t in np.arange(0, 0.5, 1 / 30)] + frames(1.0, t0=2.0, side='right')
+    assert len(fired(gesture, seq)) == 2
+
+
+def test_moving_palm_does_not_fire():
+    seq = [MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER, hands={'left': hand(x=0.3 + 0.2 * np.sin(8 * t))})
+           for t in np.arange(0, 2, 1 / 30)]
+    assert not fired(PalmGesture(), seq)
+
+
+def arms(t, crossed=True, left_up=True):
+    """Forearms in conductor view (y up): crossed in an X in front of the chest, or held apart."""
+    if crossed:
+        left = ((0.4, 0.4), (0.62, 0.62))
+        right = ((0.6, 0.4), (0.38, 0.62))
+    else:
+        left, right = ((0.3, 0.4), (0.3, 0.6)), ((0.7, 0.4), (0.7, 0.6))
+    if not left_up:
+        left = ((0.4, 0.4), (0.62, 0.18))      # hanging down across the body
+    return MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER, forearms={'left': left, 'right': right})
+
+
+def test_crossed_forearms_fire_once_per_crossing():
+    from gestures import CrossedArms
+    gesture = CrossedArms()
+    times = [t for t in np.arange(0, 2, 1 / 30) if gesture.update(arms(t))]
+    assert len(times) == 1 and 0.45 < times[0] < 0.6
+    assert not any(CrossedArms().update(arms(t, crossed=False)) for t in np.arange(0, 2, 1 / 30))
+    assert not any(CrossedArms().update(arms(t, left_up=False)) for t in np.arange(0, 2, 1 / 30))
+    gesture = CrossedArms()
+    seq = [arms(t) for t in np.arange(0, 1, 1 / 30)] + [arms(1 + t, crossed=False) for t in np.arange(0, 0.3, 1 / 30)] \
+        + [arms(1.3 + t) for t in np.arange(0, 1, 1 / 30)]
+    assert sum(gesture.update(f) for f in seq) == 2
+
+
+def flat_hand(x=0.3, y=0.5, together=True):
+    """A flat hand pointing sideways (to the image's left): straight fingers side by side, or fanned out."""
+    points = [[x, y, 0.0]] * 21
+    angles = (-3, -1, 1, 3) if together else (-24, -8, 8, 24)
+    for k, (dy, a) in enumerate(zip((-0.03, -0.01, 0.01, 0.03), angles)):
+        base = (x - 0.06, y + dy)
+        ux, uy = -np.cos(np.radians(a)), np.sin(np.radians(a))
+        for joint, length in zip(range(5 + 4 * k, 9 + 4 * k), (0.0, 0.03, 0.05, 0.07)):
+            points[joint] = [base[0] + ux * length, base[1] + uy * length, 0.0]
+    for joint, length in zip((1, 2, 3, 4), (0.01, 0.02, 0.035, 0.05)):
+        points[joint] = [x - 0.02 - 0.5 * length, y - 0.03 - length, 0.0]
+    return points
+
+
+def test_flat_hand_is_sideways_with_fingers_together():
+    from gestures import is_flat_hand
+    assert is_flat_hand(flat_hand())
+    assert not is_flat_hand(flat_hand(together=False))         # spread: that is the open palm
+    assert not is_flat_hand(hand(spread=False))                 # fingers together but pointing up
+    assert not is_flat_hand(hand(open_=False))
+    assert not is_open_palm(flat_hand())                        # the fader never pauses the music
+    assert not is_open_palm(flat_hand(together=False))          # nor does it with the fingers drifting apart
+
+
+def fader_run(fader, volume, t0, seconds, y, side='right'):
+    """Feed a flat hand at image height y (None: out of the frame); return the volume and the end time."""
+    for t in np.arange(t0, t0 + seconds, 1 / 30):
+        hands = {side: flat_hand(y=y)} if y is not None else {}
+        new = fader.update(MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER, hands=hands), volume)
+        volume = new if new is not None else volume
+    return volume, t0 + seconds
+
+
+def test_fader_rises_while_held_up_and_falls_while_held_down():
+    from gestures import VolumeFader
+    fader = VolumeFader()
+    volume, t = fader_run(fader, 0.8, 0, 0.5, 0.5)              # held still: grabbed at 80%
+    assert fader.engaged and fader.side == 'right' and volume == 0.8
+    volume, t = fader_run(fader, volume, t, 1.0, 0.5)           # still where it grabbed: no change
+    assert volume == 0.8
+    volume, t = fader_run(fader, volume, t, 2.0, 0.4)           # moved up and held: keeps rising
+    assert fader.direction == 1 and 1.3 < volume < 1.6
+    volume, t = fader_run(fader, volume, t, 1.0, 0.5)           # back where it grabbed: stops
+    stopped = volume
+    volume, t = fader_run(fader, volume, t, 1.0, 0.5)
+    assert fader.direction == 0 and volume == stopped
+    volume, t = fader_run(fader, volume, t, 6.0, 0.6)           # moved down and held: falls, down to silent
+    assert fader.direction == -1 and volume == 0.0
+    volume, t = fader_run(fader, 0.5, t, 0.5, None)             # out of the frame: let go
+    assert not fader.engaged and volume == 0.5
+
+
+def test_moving_flat_hand_does_not_grab_the_volume():
+    from gestures import VolumeFader
+    fader = VolumeFader()
+    for t in np.arange(0, 2, 1 / 30):
+        fader.update(MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER,
+                                 hands={'left': flat_hand(y=0.5 + 0.2 * np.sin(8 * t))}), 1.0)
+    assert not fader.engaged

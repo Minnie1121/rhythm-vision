@@ -57,8 +57,36 @@ PLAYER_LEAD_BEATS = 1.0     # the music's first note comes at least this many be
 # App states (app.py)
 START_HOLD = 0.5            # s the raised hand must be held still to start
 START_STILL = 0.03          # image units: "still" means within this distance of its mean position
-PAUSE_AFTER_BEATS = 3       # beat periods without a detected beat after which the music pauses
-PAUSE_TO_IDLE = 10.0        # s paused after which the app goes back to Idle
+WRIST_GONE = 1.0            # s with the conducting wrist out of the image after which the music keeps its tempo
+                            # and only a newly steady (locked) tempo from the returning wrist may change it
+
+# Open-palm command (gestures.py): locks in the meter and tempo while conducting, pauses and resumes the music
+PALM_EXTENDED = 1.15        # a straight finger's tip is at least this many times as far from the wrist as its middle joint
+PALM_FAN = 24.0             # degrees between the index and little fingers: the fingers spread apart, not side by side
+PALM_GAP = 5.0              # degrees at least between each pair of neighbouring fingers
+PALM_UPRIGHT = 45.0         # degrees at most between the middle finger and straight up (the volume hand points sideways)
+PALM_THUMB = 25.0           # degrees at least between the thumb and the index finger
+PALM_HOLD = 0.4             # s the open palm must be held still
+PALM_STILL = 0.04           # image units: "still" means within this distance of its mean position
+PALM_BELOW_SHOULDER = 0.2   # image units: the palm's wrist may be at most this far below the shoulder
+PALM_COOLDOWN = 1.0         # s after a command before the next one can fire
+PALM_REARM = 0.3            # s the palm must be gone before it can fire again
+
+# Volume fader (gestures.py): the free hand flat, fingers together and pointing sideways, held still to grab the
+# volume where it is. Then moved up (or down) from there and held still, the volume keeps rising (or falling) until
+# the hand leaves the frame or changes shape; held still back near where it grabbed, the volume stops changing.
+# The tempo is held while the volume is held
+FADER_TOGETHER = 20.0       # degrees at most between the index and little fingers: fingers side by side
+FADER_SIDEWAYS = 35.0       # degrees at most between the middle finger and the horizontal
+FADER_HOLD = 0.3            # s the flat hand must be held still to grab the volume, or to start it rising or falling
+FADER_DEAD_ZONE = 0.05      # image units: held this close to where it grabbed, the hand neither raises nor lowers
+FADER_RATE = 0.4            # volume change per s while rising or falling
+FADER_RELEASE = 0.25        # s without the flat hand after which the volume is let go
+FADER_SETTLE = 1.0          # s after letting go during which the dropping hand still cannot conduct or move the tempo
+FADER_MAX = 2.0             # loudest volume (1.0 is the normal level; loud chords clip above about 1.5)
+
+# Crossed forearms (gestures.py): back to Idle, as Esc
+CROSS_HOLD = 0.5            # s the forearms must stay crossed
 
 # Meter (meter.py)
 METER_HISTORY_BARS = 4      # bars of each candidate meter compared

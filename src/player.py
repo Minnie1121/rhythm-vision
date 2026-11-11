@@ -177,9 +177,15 @@ class ConductorClock:
         if self.held or grid[3] != self.generation or abs(target - self.pos) > self.max_error + dt / period:
             # Re-anchor: keep the music where it is (held: stay still, else carry on at the grid's tempo)
             self.reanchors += not self.held
-            self.generation = grid[3]
             step = 0.0 if self.held else dt / period
-            self.offset += target - (self.pos + step)
+            shift = target - (self.pos + step)
+            if grid[3] != self.generation and not self.held:
+                # A new grid (restart or a new tempo after the wrist was gone): keep the music's beats on the
+                # conductor's beats, shifting by whole beats; the gap left (under half a beat) closes as usual
+                shift = round(shift)
+            self.offset += shift
+            if not self.held:       # a grid that arrived while held is lined up when the music carries on
+                self.generation = grid[3]
             self.t, self.pos = t, self.pos + step
             return self.pos
         nominal = self.pos + dt / period
@@ -276,6 +282,7 @@ class Player:
     def __init__(self, renderer, volume=1.0, blocksize=PLAYER_BLOCK):
         import sounddevice as sd
         self.renderer, self.volume = renderer, volume
+        self._gain = volume         # volume at the end of the last block; changes ramp over a block, without clicks
         self.t0, self.frames, self.underruns = None, 0, 0
         self.clock_error = []       # driver's report minus our block time, per block
         options = dict(samplerate=renderer.sample_rate, channels=2, dtype='float32', blocksize=blocksize,
@@ -294,7 +301,10 @@ class Player:
         self.clock_error.append(error)
         self.t0 += 0.001 * error
         self.underruns += bool(status.output_underflow)
-        out[:] = self.volume * self.renderer.render(t, frames)
+        volume = self.volume
+        ramp = np.linspace(self._gain, volume, frames, dtype=np.float32)[:, None]
+        out[:] = np.clip(ramp * self.renderer.render(t, frames), -1.0, 1.0)
+        self._gain = volume
         self.frames += frames
 
     def start(self, timeout=2.0):

@@ -19,6 +19,7 @@ MODEL_PATH = Path(__file__).resolve().parents[1] / 'data/models/holistic_landmar
 # Pose landmark indices; MediaPipe names them from the person's own point of view
 POSE_NOSE, POSE_LEFT_WRIST, POSE_RIGHT_WRIST = 0, 15, 16
 POSE_LEFT_SHOULDER, POSE_RIGHT_SHOULDER = 11, 12
+POSE_LEFT_ELBOW, POSE_RIGHT_ELBOW = 13, 14
 
 
 def landmarks_dict(result):
@@ -54,6 +55,7 @@ class MotionFrameBuilder:
     def __init__(self, window=HAND_PICK_WINDOW, margin=HAND_PICK_MARGIN, min_move=HAND_PICK_MIN_MOVE):
         self.window, self.margin, self.min_move = window, margin, min_move
         self.side = 'right'
+        self.keep_off = None        # a hand busy with a command (the volume fader) never becomes the conducting hand
         self.history = deque()  # (t, left wrist or None, right wrist or None)
 
     def _path_length(self, index):
@@ -79,6 +81,9 @@ class MotionFrameBuilder:
             self.history.popleft()
         moved = {'left': self._path_length(0), 'right': self._path_length(1)}
         other = 'left' if self.side == 'right' else 'right'
+        if self.keep_off is not None:
+            self.side = 'left' if self.keep_off == 'right' else 'right'
+            return self.side
         # Only clear movement switches hands: a conducting hand that drops out for a moment keeps its place (the frame
         # is missing instead), and a resting hand's jitter is too small to take over
         # The current hand not seen at all for a whole window (or never, as at the start) gives way to a visible one
@@ -109,12 +114,20 @@ class MotionFrameBuilder:
         nose = visible(POSE_NOSE)
         shoulder = visible(POSE_LEFT_SHOULDER if side == 'left' else POSE_RIGHT_SHOULDER)
         left_handed = side == 'left'
+        forearms = {}
+        for label, elbow, wrist_index in (('left', POSE_LEFT_ELBOW, POSE_LEFT_WRIST),
+                                          ('right', POSE_RIGHT_ELBOW, POSE_RIGHT_WRIST)):
+            ends = visible(elbow), visible(wrist_index)
+            if None not in ends:    # conductor view, no left-handed flip: crossing and "above" do not depend on it
+                forearms[label] = tuple(conductor_view(*p) for p in ends)
         return MotionFrame(
             t=t,
             wrist=conductor_view(*wrist, left_handed) if wrist else None,
             head=conductor_view(*nose, left_handed) if nose else None,
             hands={label: landmarks[f'{label}_hand'] for label in ('left', 'right') if landmarks[f'{label}_hand']},
             shoulder=conductor_view(*shoulder, left_handed) if shoulder else None,
+            side=side,
+            forearms=forearms,
         )
 
 
