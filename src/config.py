@@ -15,7 +15,13 @@ HAND_PICK_WINDOW = 1.0      # seconds of motion compared when choosing the condu
 HAND_PICK_MARGIN = 1.5      # the other hand must move this many times more to take over
 HAND_PICK_MIN_MOVE = 0.1    # image units of path within HAND_PICK_WINDOW the other hand needs to take over
 HAND_DUPLICATE = 0.1        # image units: the other wrist this close to the conducting one is the same hand
-MAX_WRIST_MISSING = 0.2     # takes missing the wrist (lost, or outside the image) in more of their conducting frames
+HAND_SEEN = 1.0             # s: the conducting wrist counts only if MediaPipe's hand model saw that hand this recently.
+                            # The pose model always places a wrist, even out of view; the hand model only reports a hand
+                            # it sees, but loses it in about half the frames near a fast beat (motion blur), so one
+                            # sighting in the last second is required, not one per frame (Nov 17: blocks 3 of 10,997
+                            # conducting frames on the recordings)
+HAND_ON_WRIST = 0.08        # image units: a hand-model hand this close to the pose wrist is that wrist's hand
+MAX_WRIST_MISSING = 0.2    # takes missing the wrist (lost, or outside the image) in more of their conducting frames
                             # are left out of the benchmark
 
 # One Euro filter for the conducting wrist (normalized image units). Chosen on synthetic takes: a high beta keeps
@@ -37,7 +43,11 @@ TEMPO_BEATS = 4             # intervals in the median tempo estimate
 # Tempo tracking (tempo.py): a phase-locked loop over detected beats
 PLL_PHASE_GAIN = 0.5        # share of each beat's timing error applied to the beat grid
 PLL_PERIOD_GAIN = 0.5       # share of the gap to the recent median beat interval closed at each beat
-PLL_OUTLIER = 0.4           # beats farther than this share of a period from the grid are treated as extra
+PLL_OUTLIER = 0.5           # beats farther than this share of a period from the grid are treated as extra. At 0.5
+                            # every beat is matched to its nearest grid beat: conductors land beat 1 about 0.4 of a
+                            # beat late, and at 0.4 the grid threw away 1 in 6 downbeats in 4/4 (1 in 5 in 6/8),
+                            # which made the meter check pick 2/4 for 4/4 (Nov 17). Cost: a sudden tempo jump of more
+                            # than about 20% no longer restarts the grid, so it takes a few more beats to follow
 PLL_RESET_AFTER = 3         # consecutive extra beats after which the grid restarts (the tempo changed)
 RESTART_BEATS = 5           # a restarted grid takes its period from the median interval of this many recent beats
 LOCK_BEATS = 4              # locked when the tempo at this many consecutive beats ...

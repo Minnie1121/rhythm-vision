@@ -92,6 +92,8 @@ class Session:
         self.tracker = None
         self.following = True       # the music follows the tracker's grid (False: tempo frozen, wrist was gone)
         self.wrist_seen = None      # last time the conducting wrist was inside the image
+        self.side = None            # the conducting hand while the music follows it; the other hand cannot take over
+        self.last_side = None       # the conducting hand in the latest frame
         self.epoch = 0              # counts trackers, so the clock sees a new grid when the tracker is replaced
 
     def update(self, frame):
@@ -105,6 +107,7 @@ class Session:
             elif self.start_gesture.update(frame):
                 self.state, self.tracker = 'ready', RhythmTracker()
             return None
+        self.last_side = frame.side
         palm = self.palm.update(frame) and not self.cross.crossed and not self.fader.engaged
         _, tempo = self.tracker.update(frame)
         if self.state == 'ready' and self.tracker.first_beat is not None:
@@ -128,6 +131,17 @@ class Session:
         """The hand busy with the volume (showing the flat shape, holding it, or just dropped), which must not be
         taken for the conducting hand; None otherwise."""
         return self.fader.busy_side if self.state in ('playing', 'paused') else None
+
+    @property
+    def hand_kept_off(self):
+        """The hand the conducting-hand picker must not choose: the volume hand, or while the music follows the
+        conductor, the free hand (so moving the other arm cannot change the tempo). With the tempo frozen (the
+        conducting wrist was gone) either hand may conduct again."""
+        if self.fader_side is not None:
+            return self.fader_side
+        if self.state in ('playing', 'paused') and self.following and self.side is not None:
+            return 'left' if self.side == 'right' else 'right'
+        return None
 
     def key(self, key, t=None):
         """Handle a key: 'enter', 'esc' or a meter digit."""
@@ -173,6 +187,7 @@ class Session:
         start = downbeat + per_bar * int(np.ceil((earliest - downbeat) / per_bar))
         clock.start(0.0, start)
         self.state, self.following, self.wrist_seen = 'playing', True, t or first_sound
+        self.side = self.last_side
 
     def _grid(self):
         pll = self.tracker.pll
@@ -194,7 +209,7 @@ class Session:
             self.following, self.tracker = False, RhythmTracker()
             self.epoch += 1
         elif not self.following and self.tracker.lock.locked:
-            self.following = True
+            self.following, self.side = True, frame.side
         if self.following and self.fader.busy_side is None:   # the tempo is held while the volume hand is busy
             self.clock.set_grid(*self._grid())
 
@@ -313,7 +328,7 @@ def main():
             if args.start_now and session.state == 'idle':
                 session.state, session.tracker = 'ready', RhythmTracker()
             tempo = session.update(frame)
-            builder.keep_off = session.fader_side      # (replays come with their frames already built)
+            builder.keep_off = session.hand_kept_off   # (replays come with their frames already built)
             if args.auto_confirm and session.can_confirm:
                 session.key('enter', frame.t)
             lines = session.message(tempo)

@@ -5,15 +5,18 @@ from synthetic import generate
 from tracker import POSE_LEFT_WRIST, POSE_NOSE, POSE_RIGHT_WRIST, MotionFrameBuilder, conductor_view
 
 
-def pose_with(left=None, right=None, visibility=0.9):
-    """A 33-point pose in image coords with only the nose and given wrists filled in."""
+def pose_with(left=None, right=None, visibility=0.9, hands=True):
+    """A 33-point pose in image coords with only the nose and given wrists filled in. With `hands`, the hand model
+    also sees each given wrist that is inside the image (only its wrist point is filled in)."""
     pose = [[0.5, 0.5, 0.0, 0.0] for _ in range(33)]
     pose[POSE_NOSE] = [0.5, 0.2, 0.0, 0.99]
-    if left is not None:
-        pose[POSE_LEFT_WRIST] = [*left, 0.0, visibility]
-    if right is not None:
-        pose[POSE_RIGHT_WRIST] = [*right, 0.0, visibility]
-    return {'pose': pose, 'left_hand': None, 'right_hand': None}
+    seen = {}
+    for label, wrist, index in (('left', left, POSE_LEFT_WRIST), ('right', right, POSE_RIGHT_WRIST)):
+        if wrist is not None:
+            pose[index] = [*wrist, 0.0, visibility]
+            if hands and 0 <= wrist[0] <= 1 and 0 <= wrist[1] <= 1:
+                seen[label] = [[*wrist, 0.0]] * 21
+    return {'pose': pose, 'left_hand': seen.get('left'), 'right_hand': seen.get('right')}
 
 
 def test_conductor_view_mirrors_camera():
@@ -72,7 +75,25 @@ def test_pattern_shape_is_the_same_for_either_hand(left_handed):
 def test_guessed_wrist_outside_the_image_is_kept_for_the_conducting_hand():
     """The bottom of a stroke can leave the frame; MediaPipe's guess still follows it, so it is kept."""
     builder = MotionFrameBuilder()
-    assert builder.update(0.0, pose_with(right=(0.4, 1.2))).wrist == pytest.approx(conductor_view(0.4, 1.2))
+    builder.update(0.0, pose_with(right=(0.4, 0.9)))                     # the hand model sees the hand ...
+    frame = builder.update(0.3, pose_with(right=(0.4, 1.2)))             # ... then it dips below the frame
+    assert frame.wrist == pytest.approx(conductor_view(0.4, 1.2))
+
+
+def test_wrist_the_hand_model_has_not_seen_is_ignored():
+    """The pose model places a wrist that follows the body even when the hand is out of view or hidden; without a
+    hand-model sighting in the last HAND_SEEN s it is not the conducting wrist, so it makes no beats."""
+    from config import HAND_SEEN
+    from rhythm import detect_beats
+    take = generate('4/4', 90, bars=4)
+    builder = MotionFrameBuilder()
+    unseen = [builder.update(t, {**lm, 'left_hand': None, 'right_hand': None}) for t, lm in image_take(take, False)]
+    assert all(f.wrist is None for f in unseen) and detect_beats(unseen) == []
+    # Seen once, the wrist counts for HAND_SEEN s even if the hand model loses it (it does, near fast beats)
+    builder = MotionFrameBuilder()
+    builder.update(0.0, pose_with(right=(0.4, 0.5)))
+    assert builder.update(0.9 * HAND_SEEN, pose_with(right=(0.4, 0.6), hands=False)).wrist is not None
+    assert builder.update(1.1 * HAND_SEEN, pose_with(right=(0.4, 0.6), hands=False)).wrist is None
 
 
 def test_resting_hand_below_the_frame_does_not_take_over():

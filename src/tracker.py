@@ -10,7 +10,8 @@ import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
-from config import HAND_DUPLICATE, HAND_PICK_MARGIN, HAND_PICK_MIN_MOVE, HAND_PICK_WINDOW, MIN_VISIBILITY
+from config import (HAND_DUPLICATE, HAND_ON_WRIST, HAND_PICK_MARGIN, HAND_PICK_MIN_MOVE, HAND_PICK_WINDOW, HAND_SEEN,
+                    MIN_VISIBILITY)
 from events import MotionFrame
 
 
@@ -55,8 +56,10 @@ class MotionFrameBuilder:
     def __init__(self, window=HAND_PICK_WINDOW, margin=HAND_PICK_MARGIN, min_move=HAND_PICK_MIN_MOVE):
         self.window, self.margin, self.min_move = window, margin, min_move
         self.side = 'right'
-        self.keep_off = None        # a hand busy with a command (the volume fader) never becomes the conducting hand
+        self.keep_off = None        # a hand never to become the conducting hand: the one busy with the volume, or while
+                                    # the music plays, the free hand
         self.history = deque()  # (t, left wrist or None, right wrist or None)
+        self.hand_seen = {'left': None, 'right': None}  # last time the hand model saw a hand on each pose wrist
 
     def _path_length(self, index):
         """Path of one wrist over the window; a jump across missing frames (e.g. back into view) does not count."""
@@ -110,7 +113,16 @@ class MotionFrameBuilder:
         # would look like the moving hand, so guesses play no part in picking the hand; for the conducting hand the
         # guess still follows the bottom of its stroke, so it is kept as its position.
         side = self._pick_side(t, in_image(left), in_image(right))
+        # The pose model places a wrist even when the hand is out of view or hidden, following the body; only a hand
+        # the hand model saw recently makes it the conducting wrist. (MediaPipe's hand labels do not reliably match
+        # the pose sides, so any hand on the wrist counts.)
+        hands = [landmarks[k][0] for k in ('left_hand', 'right_hand') if landmarks.get(k)]
+        for label, point in (('left', left), ('right', right)):
+            if point is not None and any(math.dist(h[:2], point) < HAND_ON_WRIST for h in hands):
+                self.hand_seen[label] = t
         wrist = left if side == 'left' else right
+        if self.hand_seen[side] is None or t - self.hand_seen[side] > HAND_SEEN:
+            wrist = None
         nose = visible(POSE_NOSE)
         shoulder = visible(POSE_LEFT_SHOULDER if side == 'left' else POSE_RIGHT_SHOULDER)
         left_handed = side == 'left'

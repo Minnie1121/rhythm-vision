@@ -35,6 +35,32 @@ def test_pll_follows_a_sudden_tempo_change():
     assert pll.bpm == pytest.approx(75, rel=0.03)
 
 
+def test_pll_keeps_a_late_downbeat():
+    """Conductors land beat 1 about 0.4 of a beat late; the grid must keep it (the meter needs the downbeats)."""
+    pll = BeatPLL()
+    beats = np.arange(12) * 0.5
+    beats[[4, 8]] += 0.22                       # each downbeat 0.44 of a beat late
+    indices = feed(pll, beats)
+    assert indices[4] is not None and indices[8] is not None
+    assert indices[4] == indices[3] + 1 and indices[8] == indices[7] + 1
+
+
+@pytest.mark.parametrize('before, after', [(120, 70), (90, 120), (120, 90), (60, 90)])
+def test_pll_follows_a_big_sudden_tempo_jump(before, after):
+    """The known cost of keeping late beats: a big jump no longer restarts the grid. It must still settle on the new
+    tempo within 8 beats (it took 3-6 with the old 0.4 rule, 5-7 now; Nov 17 measurement)."""
+    rng = np.random.default_rng(0)
+    times = list(np.arange(16) * 60 / before)
+    times += list(times[-1] + np.arange(1, 17) * 60 / after)
+    times = np.array(times) + rng.normal(0, 0.02, len(times))
+    pll = BeatPLL()
+    bpms = []
+    for t in times:
+        pll.update(t)
+        bpms.append(pll.bpm)
+    assert all(abs(b / after - 1) <= 0.03 for b in bpms[16 + 8:])
+
+
 def test_pll_recovers_from_starting_at_double_tempo():
     """Small movements before conducting can start the grid at twice the tempo; every real beat then lands two grid
     steps apart, which the grid alone never notices."""

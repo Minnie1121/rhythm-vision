@@ -170,7 +170,7 @@ def test_tempo_is_held_while_the_volume_is_held(monkeypatch):
 def test_volume_hand_never_takes_over_conducting_or_the_tempo(monkeypatch):
     """Conduct with the right hand, stop, then the left hand rises, grabs the volume, steers up and drops out."""
     from rhythm import RhythmTracker
-    from test_gestures import flat_hand
+    from test_gestures import flat_hand, hand
     from tracker import MotionFrameBuilder
     session, players, states, feed = make_session(monkeypatch)
     builder = MotionFrameBuilder()
@@ -185,9 +185,9 @@ def test_volume_hand_never_takes_over_conducting_or_the_tempo(monkeypatch):
 
     def step(t, right, left=None):
         lm = {'pose': pose(right, left), 'left_hand': flat_hand(x=left[0], y=left[1]) if left and left[1] < 1 else None,
-              'right_hand': None}
+              'right_hand': hand(x=right[0], y=right[1], open_=False)}   # the hand model sees the conducting hand
         feed([builder.update(t, lm)])
-        builder.keep_off = session.fader_side
+        builder.keep_off = session.hand_kept_off
         return builder.side
 
     take = generate('4/4', 90, bars=6)
@@ -202,3 +202,18 @@ def test_volume_hand_never_takes_over_conducting_or_the_tempo(monkeypatch):
         held |= session.fader.engaged
     assert sides == {'right'} and held
     assert abs(session.clock.grid[2] / period - 1) < 0.01     # (the right hand settling to rest moves it 0.2%)
+
+
+def test_free_hand_cannot_take_over_while_the_music_follows(monkeypatch):
+    """While the music follows the conductor, the picker is kept off the free hand, so moving the other arm cannot
+    change the tempo; once the tempo is frozen (the conducting wrist gone), either hand may conduct again."""
+    session, players, states, feed = make_session(monkeypatch)
+    assert session.hand_kept_off is None
+    feed(raised(0, 1.0))
+    take = [replace(f, side='right') for f in conducting('4/4', 90, 6, 1.0)]
+    feed(take)
+    assert session.hand_kept_off is None                        # conducting, nothing playing yet
+    session.key('4', t=take[-1].t)
+    assert session.state == 'playing' and session.hand_kept_off == 'left'
+    feed(gone(take[-1].t + 0.03, 1.5))                          # the conducting wrist leaves: tempo frozen
+    assert not session.following and session.hand_kept_off is None

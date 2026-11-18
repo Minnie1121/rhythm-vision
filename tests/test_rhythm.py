@@ -73,3 +73,19 @@ def test_take_lag_finds_a_constant_delay():
     found = truth + 0.12 + np.random.default_rng(0).normal(0, 0.01, 16)
     assert take_lag(truth, found) == pytest.approx(0.12, abs=0.01)
     assert take_lag(truth, np.array([])) == 0.0
+
+
+def test_swaying_body_makes_no_beats():
+    """The wrist is followed relative to the shoulder: the whole body swaying (wrist and shoulder moving together)
+    makes no beats, and conducting while swaying gives the same beats as standing still."""
+    from dataclasses import replace
+    t = np.arange(0, 6, 1 / 30)
+    sway = [(0.08 * np.sin(2 * np.pi * 0.9 * ti), 0.06 * np.abs(np.sin(2 * np.pi * 0.9 * ti))) for ti in t]
+    still_hand = [MotionFrame(t=ti, wrist=(0.6 + dx, 0.4 + dy), head=None, shoulder=(0.5 + dx, 0.6 + dy), side='right')
+                  for ti, (dx, dy) in zip(t, sway)]
+    assert detect_beats(still_hand) == []
+    take = generate('3/4', 90, bars=6)
+    moving = lambda f: 0.08 * np.sin(2 * np.pi * 0.4 * f.t)
+    swaying = [replace(f, wrist=(f.wrist[0] + moving(f), f.wrist[1]), shoulder=(0.5 + moving(f), 0.6), side='right')
+               for f in take.frames]
+    assert f_measure(take.beats, [e.t for e in detect_beats(swaying)]) >= 0.95
