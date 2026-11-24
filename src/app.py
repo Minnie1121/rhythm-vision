@@ -321,10 +321,13 @@ def main():
     window = 'Rhythm Vision - q to quit'
     if not args.no_window:
         cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+    from visuals import WristTrail
+    trail = WristTrail()
     last_state, t0 = None, None
     try:
         for frame, image in frames:
             t0 = frame.t if t0 is None else t0
+            trail.update(frame)
             if args.start_now and session.state == 'idle':
                 session.state, session.tracker = 'ready', RhythmTracker()
             tempo = session.update(frame)
@@ -338,6 +341,7 @@ def main():
             if args.no_window:
                 continue
             screen = cv2.flip(image, 1) if image is not None else np.zeros((480, 640, 3), np.uint8)
+            trail.draw(screen)
             for i, line in enumerate(lines):
                 cv2.putText(screen, line, (20, 40 + 35 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
             if session.player is not None:

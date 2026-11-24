@@ -4,6 +4,7 @@ import pytest
 from config import BEATS_PER_BAR, METERS
 from evaluate import track_take
 from meter import MeterEstimator
+from rhythm import stroke_sway
 from synthetic import generate
 from tempo import BeatPLL, LockDetector, fold_period
 
@@ -97,6 +98,35 @@ def test_meter_waits_for_two_bars_of_the_longest_meter():
     for i in range(8):
         estimator.add(i, 0.3 if i % 2 == 0 else 0.05)
     assert estimator.estimate() == (None, None)
+
+
+def test_stroke_sway_barely_moves_when_the_beat_time_is_off():
+    # A stroke to the left then a stroke to the right, 0.67 s each (90 BPM), read with beat times 150 ms late
+    t = np.arange(0, 1.34, 1 / 30)
+    x = np.where(t < 0.67, -0.3 * t / 0.67, -0.3 + 0.6 * (t - 0.67) / 0.67)
+    on_time, late = stroke_sway(t, x, 0.67, 1.34), stroke_sway(t, x, 0.82, 1.34)
+    assert stroke_sway(t, x, 0.0, 0.67) < 0 < on_time
+    assert late > 0 and abs(late - on_time) < 0.3 * on_time
+
+
+def test_stroke_direction_tells_4_4_from_2_4_when_the_drops_do_not():
+    # Beat 3 drops almost as far as beat 1, so the drops alone narrowly favour 2/4; the sideways strokes repeat
+    # every 4 beats (4/4: down, left, right, back)
+    pattern, drops = [0.0, -0.3, 0.6, -0.2], [0.30, 0.25, 0.28, 0.25]
+    with_sway, drops_only = MeterEstimator(meters=('2/4', '4/4')), MeterEstimator(meters=('2/4', '4/4'))
+    for i in range(16):
+        drop = drops[i % 4]
+        with_sway.add(i, drop, pattern[i % 4] + 0.01 * (i % 3))
+        drops_only.add(i, drop)
+    assert drops_only.estimate()[0] == '2/4'
+    assert with_sway.estimate()[0] == '4/4'
+
+
+def test_stroke_direction_is_ignored_while_too_few_strokes_have_one():
+    estimator = MeterEstimator(meters=('2/4', '4/4'))
+    for i in range(16):
+        estimator.add(i, 0.3 if i % 2 == 0 else 0.05, -0.3 if i % 4 == 1 and i < 6 else None)
+    assert estimator.direction_scores() == {}
 
 
 @pytest.mark.parametrize('meter', METERS)

@@ -41,6 +41,71 @@ def wrist_status(frame, landmarks, edge=EDGE):
     return OK, raw
 
 
+def preview_point(frame):
+    """A MotionFrame's conducting wrist (conductor's view) -> mirrored (selfie) preview coords (0-1, y down), or None.
+    The conductor's view mirrors a left hand once more (tracker.conductor_view), so that is undone here."""
+    if frame.wrist is None:
+        return None
+    x, y = frame.wrist
+    return (1 - x if frame.side == 'left' else x), 1 - y
+
+
+class WristTrail:
+    """The app's view of the conducting wrist while testing: a dot where it is and its last `trail` s of path, with
+    gaps where the wrist was not seen. Drawing only; it changes nothing the app does."""
+
+    def __init__(self, trail=TRAIL):
+        self.trail, self.path = trail, deque()    # (t, preview point or None)
+
+    def update(self, frame):
+        self.path.append((frame.t, preview_point(frame)))
+        while self.path and self.path[0][0] < frame.t - self.trail:
+            self.path.popleft()
+
+    OLD, NEW = (190, 70, 120), (60, 190, 255)   # BGR: the trail runs from violet (oldest) to warm amber (now)
+
+    def draw(self, screen):
+        """A glowing trail that warms and thickens toward the present, and a ringed dot with a soft halo."""
+        height, width = screen.shape[:2]
+        scale = height / 720                    # sizes are set for a 720-pixel-high preview
+        pixels = [None if p is None else (int(round(p[0] * width)), int(round(p[1] * height))) for _, p in self.path]
+
+        def size(n):
+            return max(1, int(round(n * scale)))
+
+        def mix(share):
+            return tuple(int(round(o + (n - o) * share)) for o, n in zip(self.OLD, self.NEW))
+
+        seen = [p for p in pixels if p is not None]
+        if not seen:
+            return
+        # Wide strokes blended in at low opacity give the glow; only the box around the trail is blended (the whole
+        # frame took about 10 ms at 1080p)
+        pad = size(40)
+        x0, y0 = max(0, min(p[0] for p in seen) - pad), max(0, min(p[1] for p in seen) - pad)
+        x1, y1 = min(width, max(p[0] for p in seen) + pad), min(height, max(p[1] for p in seen) + pad)
+        if x1 > x0 and y1 > y0:
+            box = screen[y0:y1, x0:x1]
+            glow = box.copy()
+            for i in range(1, len(pixels)):
+                if pixels[i - 1] is not None and pixels[i] is not None:
+                    share = i / len(pixels)
+                    a, b = (pixels[i - 1][0] - x0, pixels[i - 1][1] - y0), (pixels[i][0] - x0, pixels[i][1] - y0)
+                    cv2.line(glow, a, b, mix(share), size(4 + 14 * share), cv2.LINE_AA)
+            dot = pixels[-1]
+            if dot is not None:
+                cv2.circle(glow, (dot[0] - x0, dot[1] - y0), size(34), self.NEW, -1, cv2.LINE_AA)
+            cv2.addWeighted(glow, 0.35, box, 0.65, 0, box)
+        dot = pixels[-1]
+        for i in range(1, len(pixels)):
+            if pixels[i - 1] is not None and pixels[i] is not None:
+                share = i / len(pixels)
+                cv2.line(screen, pixels[i - 1], pixels[i], mix(share), size(1 + 4 * share), cv2.LINE_AA)
+        if dot is not None:
+            cv2.circle(screen, dot, size(13), self.NEW, -1, cv2.LINE_AA)
+            cv2.circle(screen, dot, size(13), (255, 255, 255), size(3), cv2.LINE_AA)
+
+
 class WristOverlay:
     """Live view of the conducting wrist for the recorder: where it is, its recent path, and why it is lost.
 

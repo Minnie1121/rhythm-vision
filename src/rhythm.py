@@ -117,7 +117,24 @@ class BeatDetector:
             t_top = t[span][top]
             after = (t >= t_top) & (t <= tk + self.window)
             drop = float(p[span, 1][top] - p[after, 1].min())
-        return BeatEvent(t=float(tk), strength=strength, is_downbeat=False, drop=drop)
+        sway = stroke_sway(t, p[:, 0], self.last_beat, tk) if self.last_beat is not None else None
+        return BeatEvent(t=float(tk), strength=strength, is_downbeat=False, drop=drop, sway=sway)
+
+
+def stroke_sway(t, x, start, end):
+    """Which way the whole stroke from `start` to `end` went sideways: the mean x over its second half minus the mean
+    x over its first half. Averages over the whole path, so a beat time off by 50-200 ms barely changes it (reading
+    the hand at the beat times, as tried on Oct 26, picked up the start of the next stroke). None if too few samples."""
+    seg = (t >= start) & (t <= end)
+    ts, xs = t[seg], x[seg]
+    if len(ts) < 4:
+        return None
+    mid = (ts[0] + ts[-1]) / 2
+    first, second = ts <= mid, ts >= mid
+    if first.sum() < 2 or second.sum() < 2:
+        return None
+    return float(np.trapezoid(xs[second], ts[second]) / (ts[second][-1] - ts[second][0])
+                 - np.trapezoid(xs[first], ts[first]) / (ts[first][-1] - ts[first][0]))
 
 
 def detect_beats(frames):
@@ -167,10 +184,14 @@ class RhythmTracker:
                 self.meter.reset()
                 self.meter_name = self.downbeat = self.last_index = None
             if index is None:
+                self.last_index = None      # the next stroke starts at an ignored beat, not at a grid beat
                 continue
+            # The sway counts only for a stroke from the previous grid beat: after a missed or ignored beat it covers
+            # part of a stroke, or two
+            sway = event.sway if self.last_index == index - 1 else None
             self.last_index = index
             self.lock.update(self.pll.bpm)
-            self.meter.add(index, event.drop)
+            self.meter.add(index, event.drop, sway)
             self.meter_name, self.downbeat = self.meter.estimate()
             event.is_downbeat = self.beat_in_bar(index) == 1
             accepted.append(event)

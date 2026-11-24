@@ -102,3 +102,7 @@ CROSS_HOLD = 0.5            # s the forearms must stay crossed
 METER_HISTORY_BARS = 4      # bars of each candidate meter compared
 METER_MIN_BARS = 2          # complete bars needed before a meter is reported
 METER_MIN_SEPARATION = 1.0  # downbeat drops must exceed the other beats' drops by this factor
+METER_DIRECTION_STROKES = 12  # recent strokes whose sideways direction is compared (12 fits whole bars of every meter)
+METER_DIRECTION_WEIGHT = 0.5  # a meter's drop separation is multiplied by this plus its direction score (0-1). Nov 23,
+                              # 46 recordings: meter right when first reported 31 vs 29 from drops alone, at the end of
+                              # the take 38 vs 36; 0.25 and 1.0 gave within 1 of that (offline prototype)

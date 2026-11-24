@@ -5,7 +5,9 @@ from replay import motion_frames, wrist_missing_share
 from synthetic import generate
 from test_tracker import image_take, pose_with
 from tracker import MotionFrameBuilder
-from visuals import NEAR_EDGE, NO_HAND, NO_WRIST, OK, OUTSIDE, WristOverlay, wrist_status
+from events import MotionFrame
+from tracker import conductor_view
+from visuals import NEAR_EDGE, NO_HAND, NO_WRIST, OK, OUTSIDE, WristOverlay, WristTrail, preview_point, wrist_status
 
 
 def status_of(landmarks):
@@ -49,4 +51,23 @@ def test_draw_on_a_preview():
         overlay.update(0.1 * i, landmarks, counting=True)
     screen = np.zeros((480, 640, 3), np.uint8)
     overlay.draw(screen)
+    assert screen.any()
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_trail_dot_sits_on_the_wrist_in_the_mirrored_preview(side):
+    """A wrist at image (0.2, 0.3) shows at (0.8, 0.3) in the mirrored preview, for either conducting hand."""
+    wrist = conductor_view(0.2, 0.3, left_handed=side == 'left')
+    assert preview_point(MotionFrame(t=0.0, wrist=wrist, head=None, side=side)) == pytest.approx((0.8, 0.3))
+    assert preview_point(MotionFrame(t=0.0, wrist=None, head=None, side=side)) is None
+
+
+def test_trail_keeps_one_second_and_draws_on_a_preview():
+    trail = WristTrail()
+    for i, t in enumerate(np.arange(0, 3, 1 / 30)):
+        wrist = None if 40 <= i < 45 else (0.5 + 0.2 * np.sin(t), 0.5)
+        trail.update(MotionFrame(t=float(t), wrist=wrist, head=None, side='right'))
+    assert trail.path[-1][0] - trail.path[0][0] <= 1.0
+    screen = np.zeros((480, 640, 3), np.uint8)
+    trail.draw(screen)
     assert screen.any()
