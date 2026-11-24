@@ -1,6 +1,8 @@
 """Record a conducting session along to a click track: video, landmarks, and exact click times.
 
 A 3, 2, 1 countdown over the live camera comes first (nothing is recorded during it), then the count-in clicks.
+Throughout, the conducting wrist is drawn with its recent path and a status bar that says when and why it is lost,
+so framing and lighting can be fixed before and during the take (the saved video has no overlay).
 
 After each take the window shows how many frames lost the wrist; press r to discard the take and record it again,
 Enter to keep it, or q to discard it and quit.
@@ -21,6 +23,7 @@ import sounddevice as sd
 from config import BEATS_PER_BAR, GESTURES_DIR, METERS
 from replay import load_session, motion_frames, save_session, wrist_missing_share
 from tracker import MODEL_PATH, HolisticTracker, landmarks_dict
+from visuals import WristOverlay
 
 
 SAMPLE_RATE = 48000
@@ -104,13 +107,17 @@ class LatestFrame:
         self.thread.join(timeout=1)
 
 
-def countdown(reader, title, seconds=COUNTDOWN):
-    """Show the live camera with a 3, 2, 1 countdown before the clicks start; nothing is recorded yet.
-    Return False if q was pressed."""
-    seen, end = 0, monotonic() + seconds
+def countdown(reader, tracker, title, seconds=COUNTDOWN):
+    """Show the live camera with a 3, 2, 1 countdown and the wrist overlay before the clicks start; nothing is recorded
+    yet. Return (seen frame number, last tracker timestamp in ms), or None if q was pressed."""
+    seen, last_ms, end = 0, -1, monotonic() + seconds
+    overlay = WristOverlay()
     while (left := end - monotonic()) > 0:
-        seen, _, frame = reader.next(seen)
+        seen, t, frame = reader.next(seen)
+        last_ms = max(int(t * 1000), last_ms + 1)
+        overlay.update(t, landmarks_dict(tracker.process(frame, last_ms)))
         screen = cv2.flip(frame, 1)
+        overlay.draw(screen)
         height, width = screen.shape[:2]
         number = str(int(np.ceil(left)))
         size, thickness = height / 80, max(2, height // 60)
@@ -121,8 +128,8 @@ def countdown(reader, title, seconds=COUNTDOWN):
                     (0, 255, 255), 2)
         cv2.imshow(WINDOW, screen)
         if cv2.waitKey(1) & 0xFF == ord('q'):
-            return False
-    return True
+            return None
+    return seen, last_ms
 
 
 def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
@@ -145,23 +152,33 @@ def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
     samples, last_ms, seen, preview = [], -1, 0, None
     player = ClickPlayer(audio)
     reader = LatestFrame(camera)
+    overlay = WristOverlay()    # fresh, so its live share matches the check after the take
+    n_count_in = count_in_bars * BEATS_PER_BAR[meter]
     try:
-        started = countdown(reader, f'{meter} at {bpm} BPM')
+        started = countdown(reader, tracker, f'{meter} at {bpm} BPM')
         if started:
+            seen, last_ms = started
             player.stream.start()
         while started and not player.done:
             seen, t, frame = reader.next(seen)
             ms = max(int(t * 1000), last_ms + 1)
             last_ms = ms
-            samples.append((t, landmarks_dict(tracker.process(frame, ms))))
+            landmarks = landmarks_dict(tracker.process(frame, ms))
+            samples.append((t, landmarks))
+            # Count only the conducting part, as the check after the take does (first to last click after the count-in)
+            counting = player.start_time is not None and \
+                player.start_time + offsets[n_count_in] <= t <= player.start_time + offsets[-1]
+            overlay.update(t, landmarks, counting)
             if video is None:
                 height, width = frame.shape[:2]
                 video = cv2.VideoWriter(str(folder / 'video.mp4'), cv2.VideoWriter_fourcc(*'mp4v'), fps, (width, height))
             video.write(frame)
             preview = cv2.flip(frame, 1)
-            cv2.putText(preview, f'{meter} at {bpm} BPM - conduct after the count-in', (20, 40),
+            screen = preview.copy()
+            overlay.draw(screen)
+            cv2.putText(screen, f'{meter} at {bpm} BPM - conduct after the count-in', (20, 40),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-            cv2.imshow(WINDOW, preview)
+            cv2.imshow(WINDOW, screen)
             if cv2.waitKey(1) & 0xFF == ord('q'):
                 break
     except BaseException:
@@ -180,7 +197,6 @@ def record(person, meter, bpm, bars, count_in_bars, camera_index, take):
         shutil.rmtree(folder)
         return None, preview
     clicks = player.start_time + offsets
-    n_count_in = count_in_bars * BEATS_PER_BAR[meter]
     meta = {
         'person': person, 'meter': meter, 'bpm': bpm, 'bars': bars, 'count_in_bars': count_in_bars,
         'created': datetime.now().isoformat(timespec='seconds'),
