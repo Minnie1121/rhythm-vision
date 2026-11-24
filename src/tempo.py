@@ -74,6 +74,17 @@ class BeatPLL:
         self.index += steps
         return self.index
 
+    def peek(self, t):
+        """(grid index, timing error in s) that a beat at t would be matched to, without moving the grid; None while
+        there is no grid or t would be treated as an extra."""
+        if self.period is None:
+            return None
+        steps = round((t - self.grid_t) / self.period)
+        error = t - (self.grid_t + steps * self.period)
+        if steps < 1 or abs(error) > self.outlier * self.period:
+            return None
+        return self.index + steps, error
+
     @property
     def bpm(self):
         return None if self.period is None else 60 / self.period

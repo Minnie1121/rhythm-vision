@@ -126,10 +126,15 @@ def track_take(truth, downbeats, frames):
     truth, downbeats = np.asarray(truth), np.asarray(downbeats)
     tracker = RhythmTracker()
     state, lock_beats, errors, late, reported = None, None, [], 0, []
+    raw_off, even_off = [], []      # beats once the meter is known: distance to the nearest true beat, before and
+                                    # after the conductor's usual landing for that place in the bar is taken off
     for frame in frames:
         events, state = tracker.update(frame)
         for event in events:
             j = int(np.argmin(np.abs(truth - event.t)))
+            if event.even_t is not None:
+                raw_off.append(np.min(np.abs(truth - event.t)))
+                even_off.append(np.min(np.abs(truth - event.even_t)))
             if lock_beats is None and tracker.lock.locked:  # in true beats, from the first detected beat
                 lock_beats = j - int(np.argmin(np.abs(truth - tracker.first_beat)))
             if event.is_downbeat:
@@ -144,7 +149,9 @@ def track_take(truth, downbeats, frames):
             'downbeat_accuracy': float(np.mean(on_downbeat)) if on_downbeat else None,
             'time_to_lock': lock_beats,
             'prediction_error': float(np.median(np.abs(errors))) if errors else None,
-            'late_predictions': late, 'predictions': len(errors)}
+            'late_predictions': late, 'predictions': len(errors),
+            'on_time_raw': float(np.mean(np.array(raw_off) <= WINDOW)) if raw_off else None,
+            'on_time_even': float(np.mean(np.array(even_off) <= WINDOW)) if even_off else None}
 
 
 def synthetic_tracking(bpms=(60, 90, 120), bars=8):
@@ -305,12 +312,25 @@ def main():
         if not args:
             synthetic_tracking()
             return
+        rows = []
         for folder in usable_takes(args, include_all):
             r = track_session(folder)
+            rows.append(r)
             err = 'n/a' if r['prediction_error'] is None else f"{1000 * r['prediction_error']:.0f} ms"
             db = 'n/a' if r['downbeat_accuracy'] is None else f"{100 * r['downbeat_accuracy']:.0f}%"
+            on_time = ('' if r['on_time_raw'] is None else
+                       f", beats within 70 ms {100 * r['on_time_raw']:.0f}% -> {100 * r['on_time_even']:.0f}% evened")
             print(f"{r['take']}: meter {r['meter']} (true {r['true_meter']}), downbeats {db}, "
-                  f"lock after {r['time_to_lock']} beats, prediction error {err}")
+                  f"lock after {r['time_to_lock']} beats, prediction error {err}{on_time}")
+        raw = [r['on_time_raw'] for r in rows if r['on_time_raw'] is not None]
+        even = [r['on_time_even'] for r in rows if r['on_time_even'] is not None]
+        preds = [r['prediction_error'] for r in rows if r['prediction_error'] is not None]
+        locks = [r['time_to_lock'] for r in rows if r['time_to_lock'] is not None]
+        if rows:
+            print(f"\nMeter right {sum(r['meter'] == r['true_meter'] for r in rows)}/{len(rows)}; "
+                  f"prediction error median {1000 * np.median(preds):.0f} ms; lock median {np.median(locks):.0f} beats "
+                  f"(never in {len(rows) - len(locks)}); beats within 70 ms once the meter is known: "
+                  f"{100 * np.mean(raw):.0f}% as detected, {100 * np.mean(even):.0f}% evened (mean over takes)")
         return
     for flag, name in (('--trim-count-in', 'trim'), ('--middle-bars', 'middle')):
         if flag in args:

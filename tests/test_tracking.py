@@ -143,3 +143,32 @@ def test_synthetic_tracking_gate(meter, bpm):
     assert r['time_to_lock'] <= 4
     assert r['prediction_error'] <= 0.04
     assert r['late_predictions'] == 0
+
+
+def test_uneven_beats_are_evened_once_the_meter_is_known():
+    """A 4/4 conductor at 90 BPM who lands beat 1 80 ms late and beat 4 60 ms early: after a few bars the times fed to
+    the grid are within 25 ms of the even beat, and the grid's period stays on the true tempo."""
+    import rhythm
+    tracker = rhythm.RhythmTracker()
+    period, habit = 60 / 90, {0: 0.08, 1: 0.0, 2: 0.0, 3: -0.06}
+    even = [i * period for i in range(48)]
+    fed = []
+    for i, t in enumerate(even):
+        landed = t + habit[i % 4]
+        if i == 8:      # the meter becomes known: grid index of beat 1
+            tracker.meter_name, tracker.downbeat = '4/4', 1
+        fed.append(tracker._even_time(landed) - t)
+        tracker.pll.update(t + fed[-1])
+    late = np.array(fed[-12:])
+    assert np.all(np.abs(late - late.mean()) < 0.025)
+    assert abs(tracker.pll.period - period) < 0.01
+
+
+def test_uneven_correction_can_be_switched_off(monkeypatch):
+    import rhythm
+    monkeypatch.setattr(rhythm, 'UNEVEN_CORRECTION', False)
+    tracker = rhythm.RhythmTracker()
+    tracker.meter_name, tracker.downbeat = '4/4', 1
+    for t in (0.0, 0.5, 1.0, 1.5):
+        tracker.pll.update(t)
+    assert tracker._even_time(2.08) == 2.08

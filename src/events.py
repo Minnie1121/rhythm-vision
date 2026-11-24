@@ -21,6 +21,8 @@ class BeatEvent:
     strength: float      # stroke size: farthest the hand was from the beat point since the previous beat
     is_downbeat: bool
     drop: float = 0.0    # how far the hand fell into this beat; the downbeat has the biggest drop of its bar
+    even_t: float | None = None  # the beat time with the conductor's usual early or late landing for its place in
+                                 # the bar taken off (what the grid was fed); None until the meter is known
     sway: float | None = None  # which way the whole stroke into this beat went sideways (+ to the conductor's right):
                                # mean x over its second half minus mean x over its first half; None for a first beat
 

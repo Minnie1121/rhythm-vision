@@ -50,6 +50,11 @@ PLL_OUTLIER = 0.5           # beats farther than this share of a period from the
                             # than about 20% no longer restarts the grid, so it takes a few more beats to follow
 PLL_RESET_AFTER = 3         # consecutive extra beats after which the grid restarts (the tempo changed)
 RESTART_BEATS = 5           # a restarted grid takes its period from the median interval of this many recent beats
+UNEVEN_CORRECTION = True    # once the meter is known, learn how early or late this conductor lands each beat of the
+                            # bar and take it off before the beat reaches the grid (conductors land beat 1 late and the
+                            # last beat early). False turns it off
+UNEVEN_GAIN = 0.2           # share of each beat's timing error (relative to the grid) learned into its place in the bar
+UNEVEN_MAX = 0.25           # largest correction, as a share of the beat period
 LOCK_BEATS = 4              # locked when the tempo at this many consecutive beats ...
 LOCK_TOLERANCE = 0.03       # ... stays within this share of their median
 

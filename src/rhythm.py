@@ -9,7 +9,7 @@ time of the beat itself. Phase 3 predicts ahead to hide that delay.
 import numpy as np
 
 from config import (BEATS_PER_BAR, BEAT_PEAK_WINDOW, BEAT_WINDOW, MIN_BEAT_INTERVAL, MIN_BEAT_SCORE, MIN_BEAT_STROKE, TEMPO_BEATS,
-                    TEMPO_RANGE, TRACK_GAP, WRIST_BETA, WRIST_D_CUTOFF, WRIST_MIN_CUTOFF)
+                    TEMPO_RANGE, TRACK_GAP, UNEVEN_CORRECTION, UNEVEN_GAIN, UNEVEN_MAX, WRIST_BETA, WRIST_D_CUTOFF, WRIST_MIN_CUTOFF)
 from events import BeatEvent, TempoState
 from filters import OneEuroFilter
 from meter import MeterEstimator
@@ -172,17 +172,40 @@ class RhythmTracker:
         self.meter_name = self.downbeat = None
         self.last_index = None
         self.first_beat = None      # time of the first detected beat, for time-to-lock
+        self.uneven = {}            # (meter, place in bar) -> usual landing, early (-) or late (+), as a share of a beat
+
+    def _even_time(self, t):
+        """The beat time with this conductor's usual landing for its place in the bar taken off, and that place's
+        learned landing updated from this beat. Needs a known meter; the landings are kept centred on zero, so the
+        conductor's overall lag stays (only the unevenness within the bar is removed)."""
+        if not UNEVEN_CORRECTION or self.meter_name is None:
+            return t
+        peek = self.pll.peek(t)
+        if peek is None:
+            return t
+        index, error = peek
+        per_bar, period = BEATS_PER_BAR[self.meter_name], self.pll.period
+        place = (self.meter_name, (index - self.downbeat) % per_bar)
+        offset = self.uneven.get(place, 0.0)
+        # The grid already sits on the corrected beats, so the raw error is this place's full landing
+        self.uneven[place] = offset + UNEVEN_GAIN * (error / period - offset)
+        places = [self.uneven.get((self.meter_name, k), 0.0) for k in range(per_bar)]
+        centred = self.uneven[place] - float(np.mean(places))
+        return t - float(np.clip(centred, -UNEVEN_MAX, UNEVEN_MAX)) * period
 
     def update(self, frame):
         accepted = []
         for event in self.detector.update(frame):
             self.first_beat = event.t if self.first_beat is None else self.first_beat
-            index = self.pll.update(event.t)
+            meter_before, bar_before = self.meter_name, self._bar_key()
+            even_t = self._even_time(event.t)
+            index = self.pll.update(even_t)
             if self.pll.generation != self.generation:     # the grid restarted: its indices start over
                 self.generation = self.pll.generation
                 self.lock.reset()
                 self.meter.reset()
                 self.meter_name = self.downbeat = self.last_index = None
+                self.uneven = {}
             if index is None:
                 self.last_index = None      # the next stroke starts at an ignored beat, not at a grid beat
                 continue
@@ -193,9 +216,18 @@ class RhythmTracker:
             self.lock.update(self.pll.bpm)
             self.meter.add(index, event.drop, sway)
             self.meter_name, self.downbeat = self.meter.estimate()
+            if self._bar_key() != bar_before:
+                self.uneven = {}    # a new meter, or beat 1 moved to another grid beat: learned afresh
+            event.even_t = even_t if meter_before is not None else None
             event.is_downbeat = self.beat_in_bar(index) == 1
             accepted.append(event)
         return accepted, self.state(frame.t)
+
+    def _bar_key(self):
+        """The meter and which grid beats are beat 1 (the learned landings belong to these), or None."""
+        if self.meter_name is None:
+            return None
+        return self.meter_name, self.downbeat % BEATS_PER_BAR[self.meter_name]
 
     def beat_in_bar(self, index):
         """1-based position of grid beat `index` in its bar, or 0 while the meter is unknown."""
