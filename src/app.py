@@ -8,9 +8,9 @@ States: Idle -> Ready -> Conducting -> Playing <-> Paused -> Idle.
   downbeat.
 - Playing: the music follows the conductor's beat and keeps the last tempo when the beats stop. With the conducting
   wrist out of the image for WRIST_GONE s the tempo is frozen; when the wrist is back, only a new steady tempo
-  (locked) changes it. An open palm pauses. The free hand held flat (fingers together, pointing sideways) and still
-  grabs the volume. Moved up and held still, the volume keeps rising; moved down and held still, it keeps falling;
-  back where it grabbed, it stops. Out of the frame, it lets go. The tempo is held while the volume is held.
+  (locked) changes it. An open palm pauses. A fist of the free hand, held still, grabs the volume; while it stays
+  closed, moving it to your right makes the music louder and to your left softer. Opening it (or leaving the frame)
+  lets go. The tempo is held while the volume is held.
 - Paused: an open palm carries on.
 Esc, or the forearms crossed in an X and held, goes back to Idle from any state; q quits.
 
@@ -18,6 +18,8 @@ Examples:
     python src/app.py                                     # webcam
     python src/app.py --replay data/gestures/<take>       # a recorded take instead of the webcam, in real time
     python src/app.py --replay data/gestures/<take> --auto-confirm --volume 0 --no-window   # headless check
+    python src/app.py --save ruby                         # save the screen video and landmarks to data/sessions/
+    python src/app.py --replay data/sessions/<name>       # play a saved session back, keys included
 """
 
 import argparse
@@ -28,11 +30,12 @@ from time import monotonic, sleep
 import numpy as np
 
 from catalog import load_catalog, pick_tracks
-from config import BEATS_PER_BAR, FADER_MAX, PLAYER_LEAD_BEATS, START_HOLD, START_STILL, WRIST_GONE
+from config import BEATS_PER_BAR, PLAYER_LEAD_BEATS, START_HOLD, START_STILL, WRIST_GONE
 from gestures import CrossedArms, PalmGesture, VolumeFader
 from rhythm import RhythmTracker
 
 METER_KEYS = {'2': '2/4', '3': '3/4', '4': '4/4', '6': '6/8'}
+SAVE_FPS = 30   # frame rate of a saved screen video (--save)
 
 
 class StartGesture:
@@ -79,6 +82,7 @@ class Session:
         self.catalog = catalog
         self.make_player = make_player
         self.player = self.track = None
+        self.beats = []
         self.cross = CrossedArms()      # kept across states, so one crossing is one command
         self._idle()
 
@@ -97,7 +101,8 @@ class Session:
         self.epoch = 0              # counts trackers, so the clock sees a new grid when the tracker is replaced
 
     def update(self, frame):
-        """Feed one frame; return the TempoState (or None)."""
+        """Feed one frame; return the TempoState (or None). `beats` holds the beats the tracker accepted on it."""
+        self.beats = []
         if self.cross.update(frame):
             self._idle()
             return None
@@ -109,7 +114,7 @@ class Session:
             return None
         self.last_side = frame.side
         palm = self.palm.update(frame) and not self.cross.crossed and not self.fader.engaged
-        _, tempo = self.tracker.update(frame)
+        self.beats, tempo = self.tracker.update(frame)
         if self.state == 'ready' and self.tracker.first_beat is not None:
             self.state = 'conducting'
         if self.state == 'conducting' and palm and self.can_confirm:
@@ -128,7 +133,7 @@ class Session:
 
     @property
     def fader_side(self):
-        """The hand busy with the volume (showing the flat shape, holding it, or just dropped), which must not be
+        """The hand busy with the volume (showing a fist, holding it, or just dropped), which must not be
         taken for the conducting hand; None otherwise."""
         return self.fader.busy_side if self.state in ('playing', 'paused') else None
 
@@ -234,29 +239,34 @@ class Session:
         frozen = '' if self.following else ' (held: conduct a steady beat to change it)'
         return [f'Playing: {title}', f'{bpm:.0f} BPM{frozen}, recorded at {self.track.bpm:.0f}',
                 'Open palm to pause, cross arms or Esc to stop',
-                'Flat hand sideways, held still: move up or down and hold for louder or softer']
+                'Fist, held still: slide it right for louder, left for softer; open it to let go']
 
     def close(self):
         self._idle()
 
 
 def replay_frames(folder):
-    """A recorded take's frames moved to start now on the monotonic clock, yielded in real time."""
+    """A recorded take's frames moved to start now on the monotonic clock, yielded in real time as (frame, None,
+    keys pressed since the previous frame). Keys are there for sessions saved by the app (--save)."""
     from replay import load_session, motion_frames
-    _, samples = load_session(folder)
+    meta, samples = load_session(folder)
     frames = motion_frames(samples)
     shift = monotonic() + 0.2 - frames[0].t
+    keys = deque(meta.get('keys', []))
     for frame in frames:
+        pressed = []
+        while keys and keys[0][0] <= frame.t:
+            pressed.append(keys.popleft()[1])
         frame = replace(frame, t=frame.t + shift)
         wait = frame.t - monotonic()
         if wait > 0:
             sleep(wait)
-        yield frame, None
+        yield frame, None, pressed
 
 
-def camera_frames(camera_index=0, builder=None):
-    """Webcam frames through the tracker, with the camera image for the preview. Pass `builder` to steer the
-    conducting-hand picker between frames."""
+def camera_frames(camera_index=0, builder=None, samples=None):
+    """Webcam frames through the tracker, as (frame, camera image, []). Pass `builder` to steer the conducting-hand
+    picker between frames, and a list as `samples` to collect (t, landmarks) for saving the session."""
     import cv2
     from record import LatestFrame
     from tracker import HolisticTracker, MotionFrameBuilder, landmarks_dict
@@ -271,36 +281,14 @@ def camera_frames(camera_index=0, builder=None):
         while True:
             seen, t, image = reader.next(seen)
             last_ms = max(int(t * 1000), last_ms + 1)
-            yield builder.update(t, landmarks_dict(tracker.process(image, last_ms))), image
+            landmarks = landmarks_dict(tracker.process(image, last_ms))
+            if samples is not None:
+                samples.append((t, landmarks))
+            yield builder.update(t, landmarks), image, []
     finally:
         reader.stop()
         camera.release()
         tracker.close()
-
-
-def draw_volume(screen, volume, active, direction=0):
-    """A volume bar on the right edge: grey at rest; while the flat hand holds it, it glows and warms from blue to
-    orange as the music gets louder, with an arrow while the volume keeps rising (direction 1) or falling (-1)."""
-    import cv2
-    h, w = screen.shape[:2]
-    x0, x1, top, bottom = w - 60, w - 30, int(0.15 * h), int(0.85 * h)
-    share = min(volume / FADER_MAX, 1.0)
-    level = bottom - int((bottom - top) * share)
-    if active:
-        color = (int(255 * (1 - share)), int(120 + 80 * share), int(255 * share))     # BGR: blue -> orange
-        glow = screen.copy()
-        cv2.rectangle(glow, (x0 - 12, level - 12), (x1 + 12, bottom + 12), color, -1)
-        cv2.addWeighted(glow, 0.35, screen, 0.65, 0, screen)
-    else:
-        color = (150, 150, 150)
-    cv2.rectangle(screen, (x0, top), (x1, bottom), (70, 70, 70), 2)
-    cv2.rectangle(screen, (x0, level), (x1, bottom), color, -1)
-    cv2.putText(screen, f'{100 * volume:.0f}%', (x0 - 25, bottom + 35), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
-    if active and direction:
-        mid = (x0 + x1) // 2      # above the bar: pointing up while rising, down while falling
-        tip, base = (top - 45, top - 20) if direction > 0 else (top - 20, top - 45)
-        arrow = np.array([[mid, tip], [mid - 15, base], [mid + 15, base]], np.int32)
-        cv2.fillPoly(screen, [arrow], color)
 
 
 def main():
@@ -311,22 +299,39 @@ def main():
     parser.add_argument('--auto-confirm', action='store_true', help='press Enter as soon as a meter is found')
     parser.add_argument('--start-now', action='store_true', help='skip the start gesture')
     parser.add_argument('--no-window', action='store_true', help='print state changes instead of showing a window')
+    parser.add_argument('--save', metavar='NAME', help='save the session to data/sessions/NAME_<time>: the screen as '
+                        'screen.mp4 (no sound) and the landmarks and keys, which --replay plays back')
     args = parser.parse_args()
     import cv2
+    from hud import HEIGHT, WIDTH, Hud
 
     session = Session(make_player=lambda score, clock: default_player(score, clock, args.volume))
     from tracker import MotionFrameBuilder
     builder = MotionFrameBuilder()
-    frames = replay_frames(args.replay) if args.replay else camera_frames(args.camera, builder)
+    samples, keys = ([], []) if args.save else (None, None)
+    frames = replay_frames(args.replay) if args.replay else camera_frames(args.camera, builder, samples)
     window = 'Rhythm Vision - q to quit'
     if not args.no_window:
         cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+        cv2.resizeWindow(window, WIDTH, HEIGHT)
+    folder = writer = None
+    if args.save:
+        from datetime import datetime
+        from config import ROOT
+        folder = ROOT / 'data/sessions' / f'{args.save}_{datetime.now():%Y%m%d_%H%M%S}'
+        folder.mkdir(parents=True, exist_ok=True)
+        if not args.no_window:
+            writer = cv2.VideoWriter(str(folder / 'screen.mp4'), cv2.VideoWriter_fourcc(*'mp4v'), SAVE_FPS,
+                                     (WIDTH, HEIGHT))
+        print(f'Saving to {folder}')
     from visuals import WristTrail
-    trail = WristTrail()
-    last_state, t0 = None, None
+    trail, hud = WristTrail(), Hud()
+    last_state, t0, written = None, None, 0
     try:
-        for frame, image in frames:
+        for frame, image, replayed_keys in frames:
             t0 = frame.t if t0 is None else t0
+            for name in replayed_keys:
+                session.key(name, frame.t)
             trail.update(frame)
             if args.start_now and session.state == 'idle':
                 session.state, session.tracker = 'ready', RhythmTracker()
@@ -340,22 +345,30 @@ def main():
                 last_state = session.state
             if args.no_window:
                 continue
-            screen = cv2.flip(image, 1) if image is not None else np.zeros((480, 640, 3), np.uint8)
-            trail.draw(screen)
-            for i, line in enumerate(lines):
-                cv2.putText(screen, line, (20, 40 + 35 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-            if session.player is not None:
-                draw_volume(screen, session.player.volume, session.fader.engaged, session.fader.direction)
+            hud.update(session, frame, tempo)
+            screen = hud.draw(session, tempo, image, trail)
             cv2.imshow(window, screen)
+            if writer is not None:      # a fixed-rate video: repeat the screen until it catches up with the clock
+                while written < int((frame.t - t0) * SAVE_FPS) + 1:
+                    writer.write(screen)
+                    written += 1
             key = cv2.waitKey(1) & 0xFF
             if key == ord('q'):
                 break
             name = {13: 'enter', 27: 'esc'}.get(key, chr(key) if key < 128 else '')
             if name:
                 session.key(name, frame.t)
+                if keys is not None:
+                    keys.append((frame.t, name))
     except KeyboardInterrupt:
         pass
     finally:
+        if writer is not None:
+            writer.release()
+        if folder is not None and samples:
+            from replay import save_session
+            save_session(folder, {'source': 'app', 'keys': keys}, samples)
+            print(f'Saved {len(samples)} frames to {folder}')
         if session.player is not None:
             from player import timing_report
             print(timing_report(session.player.renderer, session.player))

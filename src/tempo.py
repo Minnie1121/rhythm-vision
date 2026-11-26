@@ -32,6 +32,7 @@ class BeatPLL:
         self.outlier, self.reset_after = outlier, reset_after
         self.generation = 0     # counts restarts, so users of the grid indices know when they start over
         self.recent = []        # the last few detected beat times, accepted or not
+        self.error = None       # timing error of the latest beat matched to the grid (see update)
         self._restart()
 
     def _restart(self):
@@ -42,6 +43,7 @@ class BeatPLL:
 
     def update(self, t):
         """Feed a detected beat time; return its grid index, or None if it started the grid or was ignored."""
+        self.error = None
         self.recent = self.recent[-(RESTART_BEATS - 1):] + [t]
         if self.period is None:
             if len(self.recent) < 2:
@@ -61,7 +63,8 @@ class BeatPLL:
                     self.grid_t = t
             return None
         self.extras = 0
-        observed = fold_period(float(np.median(np.diff(self.recent)))) if len(self.recent) >= 3 else self.period
+        self.error = error      # seconds this beat came after (+) or before (-) the grid beat it was matched to
+        observed =fold_period(float(np.median(np.diff(self.recent)))) if len(self.recent) >= 3 else self.period
         if not 0.625 < observed / self.period < 1.6:
             # The grid runs at double or half the beat (it can start that way from small movements before conducting):
             # restart it from the recent beats

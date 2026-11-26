@@ -105,48 +105,63 @@ def flat_hand(x=0.3, y=0.5, together=True):
     return points
 
 
-def test_flat_hand_is_sideways_with_fingers_together():
-    from gestures import is_flat_hand
-    assert is_flat_hand(flat_hand())
-    assert not is_flat_hand(flat_hand(together=False))         # spread: that is the open palm
-    assert not is_flat_hand(hand(spread=False))                 # fingers together but pointing up
-    assert not is_flat_hand(hand(open_=False))
-    assert not is_open_palm(flat_hand())                        # the fader never pauses the music
-    assert not is_open_palm(flat_hand(together=False))          # nor does it with the fingers drifting apart
+def fist(x=0.3, y=0.5):
+    """A closed hand: every fingertip folded back toward the palm."""
+    return hand(x=x, y=y, open_=False)
 
 
-def fader_run(fader, volume, t0, seconds, y, side='right'):
-    """Feed a flat hand at image height y (None: out of the frame); return the volume and the end time."""
+def test_fist_is_a_closed_hand_only():
+    from gestures import is_fist
+    assert is_fist(fist())
+    assert not is_fist(hand())                                  # the open palm
+    assert not is_fist(flat_hand())                             # straight fingers side by side
+    almost = fist()
+    almost[8] = hand()[8]                                       # one finger misread as straight: still a fist
+    assert is_fist(almost)
+    assert not is_open_palm(fist())                             # the volume never pauses the music
+
+
+def fader_run(fader, volume, t0, seconds, x, side='right', shape=fist):
+    """Feed a hand of `shape` at image x (None: out of the frame); return the volume and the end time."""
     for t in np.arange(t0, t0 + seconds, 1 / 30):
-        hands = {side: flat_hand(y=y)} if y is not None else {}
+        hands = {side: shape(x=x)} if x is not None else {}
         new = fader.update(MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER, hands=hands), volume)
         volume = new if new is not None else volume
     return volume, t0 + seconds
 
 
-def test_fader_rises_while_held_up_and_falls_while_held_down():
+def test_fist_slides_the_volume_and_lets_go_when_opened():
+    from config import FADER_MAX, FADER_SPAN
     from gestures import VolumeFader
     fader = VolumeFader()
-    volume, t = fader_run(fader, 0.8, 0, 0.5, 0.5)              # held still: grabbed at 80%
+    volume, t = fader_run(fader, 0.8, 0, 0.5, 0.5)              # held still: grabbed at 0.8
     assert fader.engaged and fader.side == 'right' and volume == 0.8
-    volume, t = fader_run(fader, volume, t, 1.0, 0.5)           # still where it grabbed: no change
-    assert volume == 0.8
-    volume, t = fader_run(fader, volume, t, 2.0, 0.4)           # moved up and held: keeps rising
-    assert fader.direction == 1 and 1.3 < volume < 1.6
-    volume, t = fader_run(fader, volume, t, 1.0, 0.5)           # back where it grabbed: stops
-    stopped = volume
-    volume, t = fader_run(fader, volume, t, 1.0, 0.5)
-    assert fader.direction == 0 and volume == stopped
-    volume, t = fader_run(fader, volume, t, 6.0, 0.6)           # moved down and held: falls, down to silent
-    assert fader.direction == -1 and volume == 0.0
-    volume, t = fader_run(fader, 0.5, t, 0.5, None)             # out of the frame: let go
+    # The camera faces the person: their right is the image's left, so a smaller x is louder
+    volume, t = fader_run(fader, volume, t, 0.5, 0.5 - FADER_SPAN / 4)
+    assert abs(volume - (0.8 + FADER_MAX / 4)) < 1e-6
+    volume, t = fader_run(fader, volume, t, 0.5, 0.5 + FADER_SPAN / 4)   # to their left: softer
+    assert abs(volume - (0.8 - FADER_MAX / 4)) < 1e-6
+    volume, t = fader_run(fader, volume, t, 0.5, 0.95)          # far left: silent, not below
+    assert volume == 0.0
+    level = volume
+    volume, t = fader_run(fader, volume, t, 0.8, 0.5, shape=hand)   # opened: lets go, the volume stays
+    assert not fader.engaged and volume == level
+    volume, t = fader_run(fader, 0.5, t, 0.5, None)             # out of the frame: nothing grabs
     assert not fader.engaged and volume == 0.5
 
 
-def test_moving_flat_hand_does_not_grab_the_volume():
+def test_moving_fist_does_not_grab_the_volume_and_the_conducting_hand_never_does():
     from gestures import VolumeFader
     fader = VolumeFader()
     for t in np.arange(0, 2, 1 / 30):
         fader.update(MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER,
-                                 hands={'left': flat_hand(y=0.5 + 0.2 * np.sin(8 * t))}), 1.0)
+                                 hands={'left': fist(x=0.5 + 0.2 * np.sin(8 * t))}), 1.0)
+    assert not fader.engaged
+    fader = VolumeFader()
+    fader_run(fader, 1.0, 0, 1.0, 0.5, side='left')
+    assert fader.engaged
+    fader = VolumeFader()
+    for t in np.arange(0, 1, 1 / 30):
+        fader.update(MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER, hands={'left': fist()}), 1.0,
+                     exclude='left')
     assert not fader.engaged

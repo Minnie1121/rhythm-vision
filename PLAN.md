@@ -6,7 +6,7 @@ We build in five phases, each closed by a test that must pass before the next st
 
 ## Status
 
-Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Gestures and visuals are not started. Per-phase progress is under Phase progress below.
+Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Phase 5 is in progress: gestures are built, and the app's new screen (Arcade look, `hud.py`) is built and awaits a live check. Per-phase progress is under Phase progress below.
 
 | Area | State | How it was checked |
 | --- | --- | --- |
@@ -19,7 +19,8 @@ Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missin
 | Phase 2: `rhythm.py` beat detector and tempo, `evaluate.py`, recorder upgrades, 25 recorded takes | Built | 64 pytest tests; synthetic F 0.97-0.98, BPM error ≤ 1.3%; recordings mean F 0.56-0.64 (bars 2-7, lag removed) |
 | Phase 3: `tempo.py` phase-locked loop, `meter.py`, `RhythmTracker`, hand picker fix | Built | 90 pytest tests; synthetic meter 71/72, lock 4 beats, predictions 6-15 ms; recordings meter 19/24, predictions median 28-53 ms |
 | Phase 4: `catalog.py`, `player.py` (FluidSynth), `app.py` states and meter confirmation | Built, runs live | 101 pytest tests; note placement within 0.01 ms; played along with all 24 recordings offline (`evaluate.py --playback`) |
-| `gestures.py`, `visuals.py` | Not started | — |
+| `gestures.py`, `visuals.py` | Built, runs live | pytest tests (open palm, crossed arms, volume lever, wrist trail) |
+| `hud.py`: the app screen, Arcade look (UI.md) | Built; live camera check pending | 139 pytest tests in all; screenshots of a synthetic session in every state |
 
 ## Definitions to agree on
 
@@ -105,7 +106,7 @@ Five phases follow the proposal's weeks. A phase is done only when its test gate
 | 2. Beats and tempo (3–4) | Beat detection on the wrist; tempo estimate; offline evaluation script | Synthetic: beat F-measure ≥ 0.95 and BPM error ≤ 2%. Team recordings: F-measure ≥ 0.8 | Done (recordings gate partially met) |
 | 3. Prediction and meter (5–6) | Kalman filter or phase-locked loop; downbeat and meter templates; ~~finger-count fallback~~ (dropped, team decision Nov 2) | Meter accuracy ≥ 90% on 2/4, 3/4, 4/4 and 6/8; time-to-lock ≤ 4 beats; predicted beats within 40 ms | Done (recordings gate partially met) |
 | 4. Playback and commands (7–8) | Track picker from the conducted meter and tempo; beat-position MIDI player with FluidSynth; audio time-stretch; state machine in `app.py` | Player timing jitter ≤ 5 ms; picked track matches the conducted meter and tempo in ≥ 90% of takes | In progress |
-| 5. Integration and evaluation (9–11) | Visuals; full benchmark on all recordings; demo set | All metrics below reported; end-to-end latency measured; demo runs 10 minutes without a restart | Not started |
+| 5. Integration and evaluation (9–11) | Visuals; full benchmark on all recordings; demo set | All metrics below reported; end-to-end latency measured; demo runs 10 minutes without a restart | In progress |
 
 ## Phase progress
 
@@ -202,9 +203,18 @@ Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) a
 
 **Playing along with the recordings** (a simulated user confirms the true meter as soon as one is shown; music beats against the clicks shifted by each take's lag): the music starts a median 6.6 s after the first conducted beat; music beats are a median 59 ms from the click, 46% within 50 ms; downbeats land on true downbeats in 14 of 22 takes (the others start on a wrong beat of the bar and stay there: the downbeat estimate is weak when the meter is first shown); 2 takes are too short for any music. The 8-bar recordings are too short to test waiting longer before starting.
 
-### Phase 5: Integration and evaluation (Not started)
+### Phase 5: Integration and evaluation (In progress)
 
-- [ ] `visuals.py`: trail, beat flash, meter and BPM labels
+- [x] Screen (`hud.py`, Arcade look in UI.md): wrist trail, beat flash, conducting pattern, live tempo graph, meter
+  confidence and timing panels (Nov 26; checked on a synthetic session and 6 new tests, live camera check by the team
+  pending)
+- [x] Volume gesture changed to a fist slider (Ruby's decision, Nov 26): a fist of the free hand held still for 0.3 s
+  grabs the volume; while closed, sliding it to the person's right makes it louder, to their left softer (0 to 200%
+  over 0.8 of the image width); opened or out of the frame for 0.5 s, it lets go (0.4 and 0.25 s at first;
+  changed after Ruby's first live session, see the Nov 26 agent log). Same rules as the lever for the
+  conducting hand, the hand picker and the held tempo. Synthetic tests only so far
+- [ ] Fist slider on the recordings and live: how often MediaPipe loses a closed hand, and whether the free hand ever
+  makes a fist while conducting (the flat hand grabbed 1 time in 26 recordings once the conducting hand was excluded)
 - [ ] Full benchmark on all recordings; end-to-end latency with a phone slow-motion video; demo set
 - [ ] Gate: all metrics reported; demo runs 10 minutes without a restart
 

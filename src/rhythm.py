@@ -194,6 +194,7 @@ class RhythmTracker:
             self.meter.add(index, event.drop, sway)
             self.meter_name, self.downbeat = self.meter.estimate()
             event.is_downbeat = self.beat_in_bar(index) == 1
+            event.error = self.pll.error
             accepted.append(event)
         return accepted, self.state(frame.t)
 

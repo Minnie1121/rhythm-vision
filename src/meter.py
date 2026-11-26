@@ -84,21 +84,30 @@ class MeterEstimator:
                     out[(meter, end - per_bar + 1)] = np.percentile(down, 25) / (np.percentile(other, 75) + 1e-6)
         return out
 
-    def estimate(self):
-        """Return (meter, index of a downbeat on the beat grid), or (None, None) while unsure."""
-        scores = self.separations()
+    def scores(self):
+        """{meter: (score, separation, downbeat)}: each meter's best-separated downbeat position, and its score, the
+        separation times (DIRECTION_WEIGHT + direction score). The highest score is the estimate. Empty while too
+        few beats have been seen."""
+        separations = self.separations()
         # Wait until the longest meter has had time for its bars: before 4/4 has two bars, 2/4 would win by default.
         # Waiting on beats rather than on every meter being scored keeps missed beats from blocking the estimate.
         longest = max(BEATS_PER_BAR[meter] for meter in self.meters)
-        if not scores or len(self.drops) < self.min_bars * longest:
-            return None, None
+        if not separations or len(self.drops) < self.min_bars * longest:
+            return {}
         best = {}               # meter -> (separation, downbeat) of its best-separated downbeat position
-        for (meter, downbeat), separation in scores.items():
+        for (meter, downbeat), separation in separations.items():
             if separation > best.get(meter, (-np.inf, None))[0]:
                 best[meter] = (separation, downbeat)
         direction = self.direction_scores()
-        meter = max(best, key=lambda m: best[m][0] * (METER_DIRECTION_WEIGHT + max(0.0, direction.get(m, 0.0))))
-        separation, downbeat = best[meter]
+        return {m: (s * (METER_DIRECTION_WEIGHT + max(0.0, direction.get(m, 0.0))), s, d) for m, (s, d) in best.items()}
+
+    def estimate(self):
+        """Return (meter, index of a downbeat on the beat grid), or (None, None) while unsure."""
+        scores = self.scores()
+        if not scores:
+            return None, None
+        meter = max(scores, key=lambda m: scores[m][0])
+        _, separation, downbeat = scores[meter]
         if separation < self.min_separation:
             return None, None
         return meter, downbeat

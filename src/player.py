@@ -12,6 +12,7 @@ Examples:
 
 import argparse
 import os
+import sys
 from dataclasses import dataclass
 from time import monotonic, sleep
 
@@ -33,6 +34,13 @@ def import_fluidsynth():
     if bin_dir is not None and str(bin_dir) not in os.environ['PATH']:
         os.add_dll_directory(str(bin_dir))
         os.environ['PATH'] = str(bin_dir) + os.pathsep + os.environ['PATH']
+    # On a Mac, pyfluidsynth finds Homebrew's FluidSynth (brew install fluid-synth) only through HOMEBREW_PREFIX,
+    # which is unset unless the shell runs `brew shellenv`
+    if sys.platform == 'darwin' and 'HOMEBREW_PREFIX' not in os.environ:
+        for prefix in ('/opt/homebrew', '/usr/local'):
+            if os.path.exists(os.path.join(prefix, 'lib', 'libfluidsynth.dylib')):
+                os.environ['HOMEBREW_PREFIX'] = prefix
+                break
     import fluidsynth
     return fluidsynth
 

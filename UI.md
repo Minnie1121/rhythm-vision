@@ -1,4 +1,31 @@
-# UI polish plan
+# UI
+
+## Chosen look: Arcade (Nov 26, built)
+
+![The app screen while playing](ui/arcade.png)
+
+Ruby picked the "Arcade" concept (retro pixel look) from three mockups, with these changes: the camera image keeps its
+own shape in a box at the top instead of filling the window; the BPM number moves into the tempo panel so nothing sits
+on the video; no combo counter; no row of meter chips under the pattern. Built in `src/hud.py`; the app's states,
+gestures and timing are unchanged.
+
+| Part | What it shows | Where the data comes from |
+| --- | --- | --- |
+| Camera box (top left) | Mirrored camera, wrist trail as pixel squares, yellow square on the wrist, pink ring flashing on each beat (bigger on the downbeat) | `visuals.WristTrail`; flash from the tempo grid's phase, so it is on the beat, not ~0.2 s late like the detected beat |
+| Right column | Title, status line, conducting pattern of the meter in use with a dot where the hand should be now, volume capsule, gesture hints for the current state | Pattern: the music's position while playing, else the tracker's beat grid and downbeat |
+| Tempo panel | Big BPM and the last 15 s as a stepped line, a square on every beat (mint = downbeat); STEADY when locked | The music's tempo while playing, else the tracker's |
+| Meter panel | Ten blocks per meter, lit by its share of the meter confidence; LOCKED / PLAYING / LISTENING | `MeterEstimator.scores()` (same scores `estimate()` picks from) |
+| Timing panel | The last 20 beats against the beat grid: above the line early, below late; mint within 40 ms; mean error | `BeatEvent.error` (the phase-locked loop's error for that beat) |
+
+Fonts: Press Start 2P and VT323 in `assets/fonts/` (SIL Open Font License, licences beside them). Drawing takes
+about 8 ms per frame at 1280 x 720 (median on Ruby's Mac, synthetic session; p95 14 ms).
+
+Second round of changes (Ruby, Nov 26): the track playing is shown along the bottom of the camera box, where a long
+title fits; the BPM number sits further left; the volume bar is drawn exactly as in the mockup (white capsule, ball,
+speaker icon, 0-100 below it), its outline turning pink while the fist holds it. Volume is now a fist slid sideways
+(see PLAN.md, Phase 5).
+
+## Earlier plan (Nov 23, superseded by the Arcade look above)
 
 Make the launched app (`src/app.py` window) look like a modern product. **Visuals only — session logic, states, gestures and timing stay exactly as they are.**
 

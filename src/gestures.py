@@ -1,4 +1,4 @@
-"""Playback command recognition: an open palm (lock in, pause, carry on), a flat hand as a volume fader and crossed
+"""Playback command recognition: an open palm (lock in, pause, carry on), a fist as a volume slider and crossed
 forearms (back to Idle)."""
 
 import math
@@ -6,9 +6,8 @@ from collections import deque
 
 import numpy as np
 
-from config import (CROSS_HOLD, FADER_DEAD_ZONE, FADER_HOLD, FADER_MAX, FADER_RATE, FADER_RELEASE, FADER_SETTLE,
-                    FADER_SIDEWAYS,
-                    FADER_TOGETHER, PALM_BELOW_SHOULDER, PALM_COOLDOWN, PALM_EXTENDED, PALM_FAN, PALM_GAP, PALM_HOLD,
+from config import (CROSS_HOLD, FADER_HOLD, FADER_MAX, FADER_RELEASE, FADER_SETTLE, FADER_SPAN, FIST_FINGERS,
+                    FIST_FOLDED, PALM_BELOW_SHOULDER, PALM_COOLDOWN, PALM_EXTENDED, PALM_FAN, PALM_GAP, PALM_HOLD,
                     PALM_REARM, PALM_STILL, PALM_THUMB, PALM_UPRIGHT)
 
 # MediaPipe hand landmarks: 0 is the wrist; (PIP joint, fingertip) of the index, middle, ring and little fingers
@@ -40,7 +39,7 @@ def finger_spread(hand):
 def is_open_palm(hand, extended=PALM_EXTENDED, fan=PALM_FAN, gap=PALM_GAP, thumb=PALM_THUMB, upright=PALM_UPRIGHT):
     """A fully open hand: all four fingers straight (each fingertip at least `extended` times as far from the wrist
     as its middle joint; a curled finger folds its tip back toward the palm) and spread apart (fingers side by side
-    do not count), with the thumb out, pointing up (a sideways hand is the volume fader). Image x, y only, so the palm
+    do not count), with the thumb out, pointing up (a sideways hand does not count). Image x, y only, so the palm
     must face the camera."""
     wrist = hand[HAND_WRIST][:2]
     if not all(math.dist(wrist, hand[tip][:2]) >= extended * math.dist(wrist, hand[pip][:2]) for pip, tip in FINGERS):
@@ -145,43 +144,39 @@ class CrossedArms:
         return False
 
 
-def is_flat_hand(hand, extended=PALM_EXTENDED, together=FADER_TOGETHER, sideways=FADER_SIDEWAYS):
-    """Four fingers straight and side by side, pointing sideways: the conductor's flat hand for louder and softer.
-    Spread fingers (the open palm) or fingers pointing up do not count."""
+def is_fist(hand, folded=FIST_FOLDED, fingers=FIST_FINGERS):
+    """A closed hand: at least `fingers` of the four fingers curled, each fingertip no farther from the wrist than
+    `folded` times its middle joint (a straight finger's tip is well beyond it; see is_open_palm). The thumb is not
+    checked: it may lie across the fingers or beside them."""
     wrist = hand[HAND_WRIST][:2]
-    if not all(math.dist(wrist, hand[tip][:2]) >= extended * math.dist(wrist, hand[pip][:2]) for pip, tip in FINGERS):
-        return False
-    fan, _, _ = finger_spread(hand)
-    middle = _direction(hand, KNUCKLES[1], FINGERS[1][1])
-    tilt = _angle(middle, (middle[0], 0.0))         # against the horizontal, pointing left or right
-    return fan <= together and tilt <= sideways
+    curled = sum(math.dist(wrist, hand[tip][:2]) <= folded * math.dist(wrist, hand[pip][:2]) for pip, tip in FINGERS)
+    return curled >= fingers
 
 
 class VolumeFader:
-    """The volume moved by a flat hand (see `is_flat_hand`), like a lever.
+    """The volume moved by a fist of the free hand, like a slider.
 
-    Held still for FADER_HOLD s, the flat hand grabs the volume and its height is the starting point. Moved up from
-    there (more than FADER_DEAD_ZONE) and held still, the volume keeps rising by FADER_RATE per s; moved down and held
-    still, it keeps falling; held still back near the starting point, it stops. It goes on rising or falling while
-    the hand moves, until the hand leaves the frame or changes shape for FADER_RELEASE s, which lets go of the volume.
-    Between 0 and FADER_MAX. `direction` is +1 (rising), -1 (falling) or 0.
+    Held still for FADER_HOLD s, the fist grabs the volume where it is. Then, while it stays closed, the volume
+    follows its sideways distance from where it grabbed: moved to the person's right it gets louder, to their left
+    softer, the whole range (0 to FADER_MAX) over FADER_SPAN of the image width. Opened, or out of the frame, for
+    FADER_RELEASE s, it lets go and the volume stays where it was.
 
-    The conducting hand cannot grab it (pass it as `exclude`): it is often flat and sideways, and still for a moment
-    at slow beats. `busy_side` is the free hand from the moment it shows the flat shape until FADER_SETTLE s after it
-    lets go: raising it, holding it and dropping it out of the frame all move it more than a resting conducting hand,
-    so the hand picker must keep away from it and the tempo must not follow meanwhile.
+    The conducting hand cannot grab it (pass it as `exclude`): a hand holding a baton, or a loose conducting hand, is
+    a fist too. `busy_side` is the free hand from the moment it shows a fist until FADER_SETTLE s after it lets go:
+    raising it, holding it and dropping it out of the frame all move it more than a resting conducting hand, so the
+    hand picker must keep away from it and the tempo must not follow meanwhile.
     """
 
-    def __init__(self, hold=FADER_HOLD, still=PALM_STILL, dead_zone=FADER_DEAD_ZONE, rate=FADER_RATE,
-                 release=FADER_RELEASE, top=FADER_MAX, settle=FADER_SETTLE):
-        self.hold, self.still, self.dead_zone, self.rate = hold, still, dead_zone, rate
+    def __init__(self, hold=FADER_HOLD, still=PALM_STILL, span=FADER_SPAN, release=FADER_RELEASE, top=FADER_MAX,
+                 settle=FADER_SETTLE):
+        self.hold, self.still, self.span = hold, still, span
         self.release, self.top, self.settle = release, top, settle
         self.busy_side = None
         self.let_go = None          # (side, time) of the last let-go
         self.recent = {'left': deque(), 'right': deque()}
         self.side = None            # the hand holding the volume, None when let go
         self.lost_at = None
-        self.direction = 0
+        self.x0 = self.volume0 = None   # image x of the fist's wrist and the volume when it grabbed
 
     @property
     def engaged(self):
@@ -209,30 +204,26 @@ class VolumeFader:
         t = frame.t
         if self.side is not None:
             hand = frame.hands.get(self.side)
-            if hand is None or not is_flat_hand(hand):
+            if hand is None or not is_fist(hand):
                 self.lost_at = t if self.lost_at is None else self.lost_at
                 if t - self.lost_at >= self.release:
                     self.let_go = (self.side, t)
-                    self.side, self.direction = None, 0
+                    self.side = None
                     for r in self.recent.values():
                         r.clear()
                 return None
             self.lost_at = None
-            dt, self.t = t - self.t, t
-            wrist = tuple(hand[HAND_WRIST][:2])
-            if self._held_still(self.recent[self.side], t, wrist):
-                rise = self.y0 - wrist[1]               # image y grows downward
-                self.direction = 0 if abs(rise) <= self.dead_zone else (1 if rise > 0 else -1)
-            self.volume = float(np.clip(self.volume + self.direction * self.rate * dt, 0.0, self.top))
-            return self.volume
+            # The camera faces the person, so moving to their right lowers the image x
+            moved = self.x0 - hand[HAND_WRIST][0]
+            return float(np.clip(self.volume0 + moved / self.span * self.top, 0.0, self.top))
         for side, recent in self.recent.items():
             hand = frame.hands.get(side)
-            if side == exclude or hand is None or not is_flat_hand(hand):
+            if side == exclude or hand is None or not is_fist(hand):
                 recent.clear()
                 continue
             if self._held_still(recent, t, tuple(hand[HAND_WRIST][:2])):
-                self.side, self.lost_at, self.direction, self.t = side, None, 0, t
-                self.volume, self.y0 = volume, hand[HAND_WRIST][1]
+                self.side, self.lost_at = side, None
+                self.x0, self.volume0 = hand[HAND_WRIST][0], volume
                 for r in self.recent.values():
                     r.clear()
                 return volume

@@ -82,16 +82,17 @@ PALM_BELOW_SHOULDER = 0.2   # image units: the palm's wrist may be at most this 
 PALM_COOLDOWN = 1.0         # s after a command before the next one can fire
 PALM_REARM = 0.3            # s the palm must be gone before it can fire again
 
-# Volume fader (gestures.py): the free hand flat, fingers together and pointing sideways, held still to grab the
-# volume where it is. Then moved up (or down) from there and held still, the volume keeps rising (or falling) until
-# the hand leaves the frame or changes shape; held still back near where it grabbed, the volume stops changing.
-# The tempo is held while the volume is held
-FADER_TOGETHER = 20.0       # degrees at most between the index and little fingers: fingers side by side
-FADER_SIDEWAYS = 35.0       # degrees at most between the middle finger and the horizontal
-FADER_HOLD = 0.3            # s the flat hand must be held still to grab the volume, or to start it rising or falling
-FADER_DEAD_ZONE = 0.05      # image units: held this close to where it grabbed, the hand neither raises nor lowers
-FADER_RATE = 0.4            # volume change per s while rising or falling
-FADER_RELEASE = 0.25        # s without the flat hand after which the volume is let go
+# Volume slider (gestures.py, Nov 26: replaced the flat-hand lever, Ruby's choice): a fist of the free hand, held
+# still to grab the volume where it is. While it stays closed, moving it to the person's right makes the music louder
+# and to their left softer; opening it (or leaving the frame) lets go. The tempo is held while the volume is held
+FIST_FOLDED = 1.0           # a curled finger's tip is no farther from the wrist than this many times its middle joint
+FIST_FINGERS = 3            # curled fingers (of index to little) that make a fist: one may be misread when folded
+FADER_HOLD = 0.3            # s the fist must be held still to grab the volume
+FADER_SPAN = 0.8            # image widths of sideways travel for the whole volume range (0 to FADER_MAX). Nov 26, Ruby's
+                            # first live session: at 0.4 small slides swung it end to end (to the top twice, nearly
+                            # silent once, within seconds)
+FADER_RELEASE = 0.5         # s without the fist after which the volume is let go. At 0.25, 3 of 6 grabs in that session
+                            # let go and grabbed again within about 1 s: MediaPipe lost the closed hand for a moment
 FADER_SETTLE = 1.0          # s after letting go during which the dropping hand still cannot conduct or move the tempo
 FADER_MAX = 2.0             # loudest volume (1.0 is the normal level; loud chords clip above about 1.5)
 

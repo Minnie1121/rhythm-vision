@@ -23,6 +23,8 @@ class BeatEvent:
     drop: float = 0.0    # how far the hand fell into this beat; the downbeat has the biggest drop of its bar
     sway: float | None = None  # which way the whole stroke into this beat went sideways (+ to the conductor's right):
                                # mean x over its second half minus mean x over its first half; None for a first beat
+    error: float | None = None  # s after (+) or before (-) the predicted grid beat it was matched to; None when it
+                                # started or restarted the grid
 
 
 @dataclass

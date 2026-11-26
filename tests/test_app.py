@@ -126,8 +126,8 @@ def test_crossed_forearms_go_back_to_idle_like_esc(monkeypatch):
     assert session.state == 'idle' and players[-1].stopped
 
 
-def test_flat_hand_sets_the_volume_while_playing(monkeypatch):
-    from test_gestures import flat_hand
+def test_fist_sets_the_volume_while_playing(monkeypatch):
+    from test_gestures import fist
     session, players, states, feed = make_session(monkeypatch)
     feed(raised(0, 1.0))
     take = conducting('4/4', 90, 6, 1.0)
@@ -135,22 +135,22 @@ def test_flat_hand_sets_the_volume_while_playing(monkeypatch):
     session.key('4', t=take[-1].t)
     t = take[-1].t
 
-    def held(t0, seconds, y):
-        return [MotionFrame(t=t0 + s, wrist=None, head=None, shoulder=(0.5, 0.0), hands={'left': flat_hand(y=y)})
+    def held(t0, seconds, x):
+        return [MotionFrame(t=t0 + s, wrist=None, head=None, shoulder=(0.5, 0.0), hands={'left': fist(x=x)})
                 for s in np.arange(0, seconds, 1 / 30)]
     feed(held(t, 0.5, 0.5))
-    assert session.fader_side == 'left'
-    feed(held(t + 0.5, 1.5, 0.4))                              # moved up and held: rising
+    assert session.fader_side == 'left' and session.fader.engaged
+    feed(held(t + 0.5, 1.5, 0.4))                              # slid to the person's right (image left): louder
     assert players[-1].volume > 1.2 and session.state == 'playing'
-    feed(gone(t + 2.0, 0.5))                                    # out of the frame: let go, the volume stays
+    feed(gone(t + 2.0, 0.8))                                    # out of the frame: let go, the volume stays
     assert not session.fader.engaged and session.fader_side == 'left'   # still settling: cannot conduct yet
     level = players[-1].volume
-    feed(gone(t + 2.5, 1.0))
+    feed(gone(t + 2.8, 1.0))
     assert players[-1].volume == level and session.fader_side is None
 
 
 def test_tempo_is_held_while_the_volume_is_held(monkeypatch):
-    from test_gestures import flat_hand
+    from test_gestures import fist
     session, players, states, feed = make_session(monkeypatch)
     feed(raised(0, 1.0))
     take = conducting('4/4', 90, 6, 1.0)
@@ -160,7 +160,7 @@ def test_tempo_is_held_while_the_volume_is_held(monkeypatch):
     t = take[-1].t
     # Keeps conducting, faster, while the free hand holds the volume: the music keeps 90 BPM
     faster = conducting('4/4', 120, 4, t)
-    feed([replace(f, hands={'left': flat_hand(y=0.5)}) for f in faster])
+    feed([replace(f, hands={'left': fist()}) for f in faster])
     assert session.fader.engaged and abs(session.clock.grid[2] / period - 1) < 0.01   # (moved only before the grab)
     # Volume let go: the music follows the conductor again
     feed(conducting('4/4', 120, 2, faster[-1].t + 0.03))
@@ -168,9 +168,9 @@ def test_tempo_is_held_while_the_volume_is_held(monkeypatch):
 
 
 def test_volume_hand_never_takes_over_conducting_or_the_tempo(monkeypatch):
-    """Conduct with the right hand, stop, then the left hand rises, grabs the volume, steers up and drops out."""
+    """Conduct with the right hand, stop, then the left hand rises, grabs the volume with a fist and drops out."""
     from rhythm import RhythmTracker
-    from test_gestures import flat_hand, hand
+    from test_gestures import fist, hand
     from tracker import MotionFrameBuilder
     session, players, states, feed = make_session(monkeypatch)
     builder = MotionFrameBuilder()
@@ -184,7 +184,7 @@ def test_volume_hand_never_takes_over_conducting_or_the_tempo(monkeypatch):
         return p
 
     def step(t, right, left=None):
-        lm = {'pose': pose(right, left), 'left_hand': flat_hand(x=left[0], y=left[1]) if left and left[1] < 1 else None,
+        lm = {'pose': pose(right, left), 'left_hand': fist(x=left[0], y=left[1]) if left and left[1] < 1 else None,
               'right_hand': hand(x=right[0], y=right[1], open_=False)}   # the hand model sees the conducting hand
         feed([builder.update(t, lm)])
         builder.keep_off = session.hand_kept_off
