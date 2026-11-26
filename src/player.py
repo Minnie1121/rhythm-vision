@@ -293,6 +293,7 @@ class Player:
         self._gain = volume         # volume at the end of the last block; changes ramp over a block, without clicks
         self.t0, self.frames, self.underruns = None, 0, 0
         self.clock_error = []       # driver's report minus our block time, per block
+        self.tape = None            # a list to collect (time heard, samples) of every block in, for saving the sound
         options = dict(samplerate=renderer.sample_rate, channels=2, dtype='float32', blocksize=blocksize,
                        latency=PLAYER_LATENCY, callback=self._callback)
         try:
@@ -312,6 +313,8 @@ class Player:
         volume = self.volume
         ramp = np.linspace(self._gain, volume, frames, dtype=np.float32)[:, None]
         out[:] = np.clip(ramp * self.renderer.render(t, frames), -1.0, 1.0)
+        if self.tape is not None:
+            self.tape.append((t, out.copy()))
         self._gain = volume
         self.frames += frames
 

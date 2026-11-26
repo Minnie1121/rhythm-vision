@@ -23,6 +23,7 @@ Examples:
 """
 
 import argparse
+import os
 from collections import deque
 from dataclasses import replace
 from time import monotonic, sleep
@@ -291,6 +292,58 @@ def camera_frames(camera_index=0, builder=None, samples=None):
         tracker.close()
 
 
+def save_sound(path, blocks, t0, duration, sample_rate):
+    """Write the music as it was heard to a 16-bit stereo WAV on the saved video's timeline: `blocks` are (time
+    heard, samples) from Player.tape, `t0` is the video's first frame; silence where nothing played."""
+    import wave
+    track = np.zeros((int(duration * sample_rate) + 1, 2), np.float32)
+    for t, block in blocks:
+        start = int(round((t - t0) * sample_rate))
+        if start < 0:
+            block, start = block[-start:], 0
+        end = min(len(track), start + len(block))
+        if end > start:
+            track[start:end] += block[:end - start]
+    with wave.open(str(path), 'wb') as f:
+        f.setnchannels(2)
+        f.setsampwidth(2)
+        f.setframerate(sample_rate)
+        f.writeframes((np.clip(track, -1, 1) * 32767).astype('<i2').tobytes())
+
+
+def find_ffmpeg():
+    """ffmpeg from the PATH, Homebrew, or the imageio-ffmpeg package; None if there is none."""
+    import shutil
+    found = shutil.which('ffmpeg') or next((p for p in ('/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg')
+                                            if os.path.exists(p)), None)
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except (ImportError, RuntimeError):
+        return None
+
+
+def combine_video_and_sound(folder):
+    """Join screen.mp4 and audio.wav into session.mp4 (H.264 and AAC, about a tenth of the size) and delete the two;
+    without ffmpeg, keep them and say how to get it."""
+    import subprocess
+    ffmpeg = find_ffmpeg()
+    if ffmpeg is None:
+        print('Saved screen.mp4 (no sound) and audio.wav separately. To get one video with sound, install ffmpeg '
+              '(pip install imageio-ffmpeg) and run the app with --save again, or join them in any video editor.')
+        return
+    out = folder / 'session.mp4'
+    print('Joining the screen and the sound into session.mp4 ...')
+    subprocess.run([ffmpeg, '-y', '-loglevel', 'error', '-i', str(folder / 'screen.mp4'), '-i',
+                    str(folder / 'audio.wav'), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt',
+                    'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', str(out)], check=True)
+    (folder / 'screen.mp4').unlink()
+    (folder / 'audio.wav').unlink()
+    print(f'Saved {out}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--replay', help='a recorded take folder instead of the webcam')
@@ -299,13 +352,21 @@ def main():
     parser.add_argument('--auto-confirm', action='store_true', help='press Enter as soon as a meter is found')
     parser.add_argument('--start-now', action='store_true', help='skip the start gesture')
     parser.add_argument('--no-window', action='store_true', help='print state changes instead of showing a window')
-    parser.add_argument('--save', metavar='NAME', help='save the session to data/sessions/NAME_<time>: the screen as '
-                        'screen.mp4 (no sound) and the landmarks and keys, which --replay plays back')
+    parser.add_argument('--save', metavar='NAME', help='save the session to data/sessions/NAME_<time>: the screen with '
+                        'the music as session.mp4 (with ffmpeg; else screen.mp4 and audio.wav), and the landmarks and '
+                        'keys, which --replay plays back')
     args = parser.parse_args()
     import cv2
     from hud import HEIGHT, WIDTH, Hud
 
-    session = Session(make_player=lambda score, clock: default_player(score, clock, args.volume))
+    tape = [] if args.save and not args.no_window else None     # the music as heard, for the saved video
+
+    def make_player(score, clock):
+        player = default_player(score, clock, args.volume)
+        player.tape = tape
+        return player
+
+    session = Session(make_player=make_player)
     from tracker import MotionFrameBuilder
     builder = MotionFrameBuilder()
     samples, keys = ([], []) if args.save else (None, None)
@@ -365,6 +426,9 @@ def main():
     finally:
         if writer is not None:
             writer.release()
+            from config import PLAYER_SAMPLE_RATE
+            save_sound(folder / 'audio.wav', tape, t0, written / SAVE_FPS, PLAYER_SAMPLE_RATE)
+            combine_video_and_sound(folder)
         if folder is not None and samples:
             from replay import save_session
             save_session(folder, {'source': 'app', 'keys': keys}, samples)

@@ -217,3 +217,21 @@ def test_free_hand_cannot_take_over_while_the_music_follows(monkeypatch):
     assert session.state == 'playing' and session.hand_kept_off == 'left'
     feed(gone(take[-1].t + 0.03, 1.5))                          # the conducting wrist leaves: tempo frozen
     assert not session.following and session.hand_kept_off is None
+
+
+def test_saved_sound_lines_up_with_the_video(tmp_path):
+    import wave
+    from app import combine_video_and_sound, find_ffmpeg, save_sound
+    rate = 1000
+    blocks = [(10.5 + i * 0.1, np.full((100, 2), 0.5, np.float32)) for i in range(5)]   # heard from 0.5 s to 1.0 s
+    save_sound(tmp_path / 'audio.wav', blocks, t0=10.0, duration=2.0, sample_rate=rate)
+    with wave.open(str(tmp_path / 'audio.wav')) as f:
+        assert (f.getnchannels(), f.getframerate()) == (2, rate)
+        pcm = np.frombuffer(f.readframes(f.getnframes()), '<i2').reshape(-1, 2)
+    assert len(pcm) == 2 * rate + 1
+    loud = np.flatnonzero(pcm[:, 0])
+    assert loud[0] == 500 and loud[-1] == 999
+    if find_ffmpeg() is None:       # without ffmpeg the two files are kept as they are
+        (tmp_path / 'screen.mp4').write_bytes(b'')
+        combine_video_and_sound(tmp_path)
+        assert (tmp_path / 'screen.mp4').exists() and (tmp_path / 'audio.wav').exists()
