@@ -140,6 +140,7 @@ class MotionFrameBuilder:
             shoulder=conductor_view(*shoulder, left_handed) if shoulder else None,
             side=side,
             forearms=forearms,
+            wrists={label: p for label, p in (('left', in_image(left)), ('right', in_image(right))) if p is not None},
         )
 
 

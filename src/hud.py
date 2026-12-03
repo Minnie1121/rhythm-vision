@@ -35,10 +35,12 @@ BUTTER, WHITE, SHADOW, BUTTER_SHADOW = _bgr('#ffe66d'), _bgr('#f4f0ff'), _bgr('#
 VIDEO_BOX = (16, 16, 904, 484)          # the camera image is fitted inside, keeping its shape
 SIDE = 936                              # left edge of the right-hand column
 HINT_HEIGHT, HINT_STEP = 24, 36         # gesture hint chips, stacked up from the bottom of the camera box
-# The pattern card reaches down to above three hint chips, so the lowest chip lines up with the camera box's border
-CARD = (SIDE, 96, 1164, VIDEO_BOX[3] + 1 - HINT_HEIGHT - 2 * HINT_STEP - 28)
-PATTERN_CENTER, PATTERN_SIZE = (1050, 244), 70
-CAPSULE = (1200, 96, 1236, 332)         # volume (36 x 236, as in the mockup)
+MAX_HINTS = 4
+# The pattern card reaches down to above the most hint chips any state shows, so the lowest chip lines up with the
+# camera box's border
+CARD = (SIDE, 96, 1164, VIDEO_BOX[3] + 1 - HINT_HEIGHT - (MAX_HINTS - 1) * HINT_STEP - 28)
+PATTERN_BOX = (CARD[0] + 24, CARD[1] + 34, CARD[2] - 24, CARD[3] - 30)    # the pattern is fitted inside
+CAPSULE = (1200, 96, 1236, CARD[3])     # volume (36 wide, as in the mockup), as tall as the card
 TEMPO_PANEL, METER_PANEL, TIMING_PANEL = (24, 524, 640, 700), (668, 524, 932, 700), (960, 524, 1256, 700)
 GRAPH = (204, 560, 620, 684)            # tempo graph inside the tempo panel
 
@@ -49,45 +51,95 @@ ON_BEAT = 0.04          # s: beats closer than this to the grid count as on the 
 ERROR_RANGE = 0.05      # s drawn above and below the line (bigger errors are drawn at the edge)
 SHARE_SMOOTHING = 0.15  # share of the gap to the new meter confidence closed per frame
 
-# Beat points of each meter's pattern as drawn (x to the right, y down, size about 1), after
-# reference/conducting_patterns.png; the hand rebounds between beats and rises to the top after the last one
-PATTERN_POINTS = {
-    '2/4': [(0.0, 0.9), (0.55, 0.55)],
-    '3/4': [(0.0, 0.9), (0.85, 0.55), (0.4, 0.05)],
-    '4/4': [(0.0, 0.9), (-0.9, 0.45), (0.9, 0.5), (0.45, 0.05)],
-    '6/8': [(0.0, 0.9), (-0.35, 0.72), (-0.7, 0.62), (0.35, 0.72), (0.7, 0.62), (0.4, 0.1)],
+# Each meter's pattern traced from reference/conducting_patterns.png (pixels of a 3x enlargement; 6/8 is the slower
+# pattern, in six). A bar runs from the top down to beat 1, round the beats, out to the last rebound's tip and back up
+# to the top. Each stroke is a smooth curve through its points; strokes meet at sharp turns (beats and tips).
+PATTERN_STROKES = {
+    '2/4': [[(293, 58), (296, 200), (305, 330), (330, 440), (365, 505), (412, 530)],
+            [(412, 530), (470, 515), (505, 478), (528, 420)],
+            [(528, 420), (495, 458), (455, 470), (405, 445), (355, 375), (318, 250), (293, 58)]],
+    '3/4': [[(232, 75), (236, 200), (240, 350), (240, 445), (234, 485), (222, 500)],
+            [(222, 500), (203, 485), (205, 455), (232, 438), (280, 437), (350, 450), (420, 488), (495, 508)],
+            [(495, 508), (540, 495), (565, 440), (578, 375)],
+            [(578, 375), (545, 410), (498, 430), (430, 415), (360, 350), (290, 220), (232, 75)]],
+    '4/4': [[(360, 55), (360, 300), (360, 527)],
+            [(360, 527), (352, 492), (320, 472), (275, 477), (230, 505), (185, 535)],
+            [(185, 535), (160, 515), (175, 480), (240, 452), (320, 438), (400, 450), (470, 490), (540, 522)],
+            [(540, 522), (580, 505), (608, 455)],
+            [(608, 455), (585, 470), (553, 478), (500, 455), (440, 380), (395, 250), (372, 140), (360, 55)]],
+    '6/8': [[(208, 85), (210, 300), (212, 472)],
+            [(212, 472), (170, 445), (130, 470)],
+            [(130, 470), (85, 445), (37, 478)],
+            [(37, 478), (35, 440), (100, 412), (190, 410), (250, 430), (284, 470)],
+            [(284, 470), (340, 450), (393, 478)],
+            [(393, 478), (425, 465), (445, 440)],
+            [(445, 440), (425, 450), (405, 452), (340, 425), (270, 330), (225, 190), (208, 85)]],
+}
+PATTERN_BEATS = {           # the beat dots, in order, on the strokes above
+    '2/4': [(412, 530), (455, 470)],
+    '3/4': [(222, 500), (495, 508), (498, 430)],
+    '4/4': [(360, 527), (185, 535), (540, 522), (553, 478)],
+    '6/8': [(212, 472), (130, 470), (37, 478), (284, 470), (393, 478), (405, 452)],
 }
 
 STATUS = {'idle': 'RAISE HAND + HOLD STILL', 'ready': 'START CONDUCTING', 'paused': 'PAUSED'}
 HINTS = {
     'idle': ['RAISE HAND = START', 'CROSS ARMS = RESET'],
     'ready': ['CONDUCT TO BEGIN', 'CROSS ARMS = RESET'],
-    'conducting': ['OPEN PALM/ENTER = PLAY', 'KEY 2 3 4 6 = PICK METER', 'CROSS ARMS = RESET'],
-    'playing': ['OPEN PALM = PAUSE', 'FIST + SLIDE = VOLUME', 'CROSS ARMS = STOP'],
+    'conducting': ['LEFT OPEN PALM/ENTER KEY = PLAY', 'KEY 2 3 4 6 = PICK METER', 'CROSS ARMS = RESET'],
+    'playing': ['OPEN PALM = PAUSE', 'HAND ABOVE HEAD = NEW TEMPO', 'FIST + SLIDE = VOLUME', 'CROSS ARMS = STOP'],
     'paused': ['OPEN PALM = RESUME', 'CROSS ARMS = STOP'],
+    'picking': ['SWIPE V = NEXT / BACK', 'HOLD V STILL = PLAY IT', 'OPEN PALM = KEEP CURRENT', 'CROSS ARMS = STOP'],
 }
 
 
+def _spline(points, steps=24):
+    """A Catmull-Rom curve through `points`, from the first to the last."""
+    p = np.array(points, float)
+    p = np.vstack([p[0], p, p[-1]])
+    s = np.linspace(0, 1, steps, endpoint=False)[:, None]
+    curve = [0.5 * (2 * b + (c - a) * s + (2 * a - 5 * b + 4 * c - d) * s ** 2 + (3 * b - a - 3 * c + d) * s ** 3)
+             for a, b, c, d in zip(p, p[1:], p[2:], p[3:])]
+    return np.vstack(curve + [p[-1:]])
+
+
+@lru_cache(maxsize=None)
+def pattern_path(meter):
+    """`meter`'s pattern on the screen, fitted inside PATTERN_BOX: (points along one bar from the top round and back
+    to it, index of each beat's point, distance along the path at each point)."""
+    path = np.vstack([_spline(stroke)[1 if i else 0:] for i, stroke in enumerate(PATTERN_STROKES[meter])])
+    lo, hi = path.min(0), path.max(0)
+    x0, y0, x1, y1 = PATTERN_BOX
+    scale = min((x1 - x0) / (hi - lo)[0], (y1 - y0) / (hi - lo)[1])
+    shift = (np.array([x0 + x1, y0 + y1]) - scale * (lo + hi)) / 2
+    path = path * scale + shift
+    beats, start = [], 0
+    for beat in PATTERN_BEATS[meter]:       # in order along the path, so crossings are not mistaken for beats
+        start += int(np.argmin(np.linalg.norm(path[start:] - (np.array(beat) * scale + shift), axis=1)))
+        beats.append(start)
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
+    return path, beats, along
+
+
 def pattern_point(meter, beat, phase):
-    """Where the hand is in `meter`'s pattern `phase` (0-1) of the way from beat `beat` (0-based) to the next, in the
-    units of PATTERN_POINTS: an eased glide between the beat points plus a rebound arc, tall after the last beat."""
-    points = PATTERN_POINTS[meter]
-    n = len(points)
-    (x0, y0), (x1, y1) = points[beat % n], points[(beat + 1) % n]
-    eased = 2 * phase * phase if phase < 0.5 else 1 - (2 - 2 * phase) ** 2 / 2
-    arc = 1.75 if beat % n == n - 1 else 0.42
-    return x0 + (x1 - x0) * eased, y0 + (y1 - y0) * eased - np.sin(np.pi * phase) * arc
+    """Screen point of the hand in `meter`'s pattern `phase` (0-1) of the way from beat `beat` (0-based) to the next:
+    along the path, slow out of a beat's rebound and into the next one (the last beat's stroke passes the top)."""
+    path, beats, along = pattern_path(meter)
+    n, length = len(beats), along[-1]
+    start, end = along[beats[beat % n]], along[beats[(beat + 1) % n]]
+    if beat % n == n - 1:
+        end += length
+    eased = phase * phase * (3 - 2 * phase)
+    s = (start + (end - start) * eased) % length
+    return float(np.interp(s, along, path[:, 0])), float(np.interp(s, along, path[:, 1]))
 
 
 @lru_cache(maxsize=None)
 def pattern_dots(meter, spacing=7.0):
     """Evenly spaced points (`spacing` pixels apart) along one bar of `meter`'s pattern, for a dotted line."""
-    cx, cy = PATTERN_CENTER
-    dense = np.array([pattern_point(meter, beat, phase) for beat in range(BEATS_PER_BAR[meter])
-                      for phase in np.linspace(0, 1, 101)[:-1]]) * PATTERN_SIZE + (cx, cy)
-    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(dense, axis=0), axis=1))])
+    path, _, along = pattern_path(meter)
     marks = np.arange(0.0, along[-1], spacing)
-    return [(int(np.interp(m, along, dense[:, 0])), int(np.interp(m, along, dense[:, 1]))) for m in marks]
+    return [(int(np.interp(m, along, path[:, 0])), int(np.interp(m, along, path[:, 1]))) for m in marks]
 
 
 @lru_cache(maxsize=None)
@@ -179,6 +231,7 @@ class Hud:
         self.beats = deque()                # (t, BPM, downbeat) of accepted beats
         self.errors = deque(maxlen=ERRORS)  # timing errors of the latest beats, s
         self.shares = dict.fromkeys(METERS, 0.0)
+        self.frozen = False                 # the meter bars are held while the music plays
         self.next_sample = None
         self.t = None
         self._background, self._background_rect = None, None
@@ -210,11 +263,17 @@ class Hud:
             self.tempo.popleft()
         while self.beats and self.beats[0][0] < t - HISTORY:
             self.beats.popleft()
+        playing = session.state in ('playing', 'paused')
+        if playing and self.frozen:
+            return      # the meter bars stay as they were when the music started: the meter is chosen
         scores = session.tracker.meter.scores() if session.tracker is not None else {}
         total = sum(max(0.0, s[0]) for s in scores.values())
         for meter in METERS:
             target = max(0.0, scores[meter][0]) / total if meter in scores and total > 0 else 0.0
-            self.shares[meter] += SHARE_SMOOTHING * (target - self.shares[meter])
+            # On the music's first frame the bars jump to the tracker's own scores (still the conducting tracker's),
+            # so a quick confirm does not freeze them half-way
+            self.shares[meter] = target if playing else self.shares[meter] + SHARE_SMOOTHING * (target - self.shares[meter])
+        self.frozen = playing
 
     # ---- drawing ----
 
@@ -300,17 +359,22 @@ class Hud:
     def _draw_side(self, screen, session, tempo):
         state = session.state
         if state == 'conducting':
-            meter = session.tracker.meter_name
-            status = f'HEARD {meter}' if meter else 'FINDING THE PULSE...'
+            status = None if tempo is not None else 'FINDING THE PULSE...'
+        elif session.browsing is not None:
+            status = 'PICK A PIECE: SWIPE V'
+        elif session.pending is not None:
+            status = 'LOADING YOUR PIECE...'
         elif state == 'playing':
-            status = 'FOLLOWING YOUR BEAT' if session.following else 'TEMPO HELD: CONDUCT STEADY'
+            status = ('FOLLOWING YOUR BEAT' if session.following else
+                      'CONDUCT THE NEW TEMPO' if session.changing_tempo else 'TEMPO HELD: CONDUCT STEADY')
         else:
             status = STATUS[state]
-        put_text(screen, '> ' + status, SIDE - 4, 56, 8, MINT)
+        if status:
+            put_text(screen, '> ' + status, SIDE - 4, 56, 8, MINT)
         self._draw_pattern(screen, session, tempo)
         if session.player is not None:
             self._draw_volume(screen, session.player.volume, session.fader.engaged)
-        hints = HINTS[state]
+        hints = HINTS['picking' if session.browsing is not None else state]
         # The last chip's outer edge (its 3-pixel border) level with the camera box's (4-pixel border)
         y = VIDEO_BOX[3] + 1 - HINT_HEIGHT - (len(hints) - 1) * HINT_STEP
         for hint in hints:
@@ -320,35 +384,58 @@ class Hud:
             y += HINT_STEP
 
     def _draw_now_playing(self, screen, rect, session):
-        """The track along the bottom of the camera box, where a long title has room."""
+        """The track along the bottom of the camera box, where a long title has room, with how to change it. While
+        picking another piece: the one shown, its place in line, arrows where there are more, a pink border, and a
+        bar filling while the V is held still to play it."""
         if session.track is None:
             return
         x0, _, x1, y1 = rect
-        pixel_box(screen, (x0 + 16, y1 - 46, x1 - 16, y1 - 14), PANEL, LAVENDER, 3)
-        put_text(screen, 'NOW PLAYING', x0 + 28, y1 - 34, 8, LAVENDER)
-        width = x1 - 16 - (x0 + 140) - 12
-        title = fit_text(f'{session.track.composer}: {session.track.title}', width, 24, NUMBER)
-        put_text(screen, title, x0 + 140, y1 - 44, 24, BUTTER, NUMBER)
+        box = (x0 + 16, y1 - 46, x1 - 16, y1 - 14)
+        if session.browsing is None:
+            pixel_box(screen, box, PANEL, LAVENDER, 3)
+            put_text(screen, 'NOW PLAYING', x0 + 28, y1 - 34, 8, LAVENDER)
+            put_text(screen, 'V = CHANGE PIECE', x1 - 28, y1 - 34, 8, AXIS, align='right')
+            width = x1 - 28 - text_width('V = CHANGE PIECE', 8) - 16 - (x0 + 140)
+            title = fit_text(f'{session.track.composer}: {session.track.title}', width, 24, NUMBER)
+            put_text(screen, title, x0 + 140, y1 - 44, 24, BUTTER, NUMBER)
+            return
+        pixel_box(screen, box, PANEL, PINK, 3)
+        index, count = session.browsing, len(session.choices)
+        put_text(screen, f'PICK {index + 1}/{count}', x0 + 28, y1 - 34, 8, PINK)
+        track = session.choices.iloc[index]
+        left, right = x0 + 160, x1 - 40
+        put_text(screen, '<', left, y1 - 44, 24, BUTTER if index > 0 else DIM, NUMBER)
+        put_text(screen, '>', right, y1 - 44, 24, BUTTER if index < count - 1 else DIM, NUMBER)
+        mark = '  (PLAYING)' if index == session.choice else ''
+        title = fit_text(f'{track.composer}: {track.title}', right - left - 40 - text_width(mark, 24, NUMBER), 24,
+                         NUMBER) + mark
+        put_text(screen, title, (left + right + 10) // 2, y1 - 44, 24, BUTTER, NUMBER, align='center')
+        share = session.swipe.hold_share
+        if share > 0:
+            screen[y1 - 17:y1 - 14, box[0]:box[0] + int(share * (box[2] - box[0]))] = MINT
 
     def _draw_pattern(self, screen, session, tempo):
-        """The pattern of the meter in use, dotted, with its beat numbers and a square where the beat grid says the
-        hand should be now; '?' while no meter is found."""
+        """The pattern of the meter in use as in reference/conducting_patterns.png: dotted, with its beat dots and
+        numbers (the last beat's above its rebound, the others below), and a square where the beat grid says the hand
+        should be now; '?' while no meter is found."""
         meter = self.meter(session)
         put_text(screen, f'CONDUCT {meter_label(meter)}', CARD[0] + 12, CARD[1] + 12, 8, LAVENDER)
         if meter is None:
-            put_text(screen, '?', PATTERN_CENTER[0], PATTERN_CENTER[1] - 40, 64, DIM, NUMBER, align='center')
+            cx, cy = (PATTERN_BOX[0] + PATTERN_BOX[2]) // 2, (PATTERN_BOX[1] + PATTERN_BOX[3]) // 2
+            put_text(screen, '?', cx, cy - 40, 64, DIM, NUMBER, align='center')
             return
         for p in pattern_dots(meter):
             square(screen, p, 3, LAVENDER)
         beat, phase = self._bar_position(session, tempo, meter)
-        cx, cy = PATTERN_CENTER
-        for i, (x, y) in enumerate(PATTERN_POINTS[meter]):
+        path, beats, _ = pattern_path(meter)
+        for i, k in enumerate(beats):
+            x, y = path[k]
             color = BUTTER if beat is not None and i == beat else LAVENDER
-            put_text(screen, str(i + 1), int(cx + x * PATTERN_SIZE) + 8, int(cy + y * PATTERN_SIZE) - 10, 22, color,
-                     NUMBER)
+            square(screen, (x, y), 8, color)
+            label_y = y - 30 if i == len(beats) - 1 else y + 4
+            put_text(screen, str(i + 1), int(x), int(label_y), 22, color, NUMBER, align='center')
         if beat is not None:
-            x, y = pattern_point(meter, beat, phase)
-            square(screen, (cx + x * PATTERN_SIZE, cy + y * PATTERN_SIZE), 12, BUTTER)
+            square(screen, pattern_point(meter, beat, phase), 12, BUTTER)
 
     def _bar_position(self, session, tempo, meter):
         """(0-based beat in the bar, phase in the beat) for the pattern dot: from the music while it plays (its beat 0

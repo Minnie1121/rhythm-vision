@@ -2,7 +2,8 @@ from dataclasses import replace
 
 import numpy as np
 
-from hud import HEIGHT, WIDTH, Hud, _font, LABEL, NUMBER, pattern_dots, pattern_point, video_rect, VIDEO_BOX
+from hud import (HEIGHT, PATTERN_BOX, WIDTH, Hud, _font, LABEL, NUMBER, pattern_dots, pattern_path, pattern_point,
+                 video_rect, VIDEO_BOX)
 from meter import MeterEstimator
 from rhythm import RhythmTracker
 from synthetic import generate
@@ -48,6 +49,18 @@ def test_pattern_starts_and_ends_each_bar_on_beat_one():
         assert len(pattern_dots(meter)) > 20
 
 
+def test_traced_patterns_fit_their_box_with_the_beats_in_order():
+    x0, y0, x1, y1 = PATTERN_BOX
+    for meter in ('2/4', '3/4', '4/4', '6/8'):
+        path, beats, _ = pattern_path(meter)
+        assert (path[:, 0] >= x0 - 1).all() and (path[:, 0] <= x1 + 1).all()
+        assert (path[:, 1] >= y0 - 1).all() and (path[:, 1] <= y1 + 1).all()
+        assert beats == sorted(beats) and len(set(beats)) == len(beats)
+        assert np.allclose(path[0], path[-1])                   # the bar ends where it starts, at the top
+        for i, k in enumerate(beats):                           # each beat's dot is where the hand is on that beat
+            assert np.allclose(pattern_point(meter, i, 0.0), path[k])
+
+
 def test_screen_draws_in_every_state(monkeypatch):
     session, players, states, _ = make_session(monkeypatch)
     hud, trail = Hud(), WristTrail()
@@ -67,3 +80,21 @@ def test_screen_draws_in_every_state(monkeypatch):
         seen.add(session.state)
     assert {'idle', 'ready', 'conducting', 'playing'} <= seen
     assert hud.errors and max(hud.shares, key=hud.shares.get) == '4/4'
+
+
+def test_meter_bars_stay_as_they_were_when_the_music_started(monkeypatch):
+    session, players, states, feed = make_session(monkeypatch)
+    hud = Hud()
+    for frame in raised(0, 1.0) + conducting('4/4', 100, 8, 1.0):
+        FakePlayer.now = frame.t
+        tempo = session.update(frame)
+        hud.update(session, frame, tempo)
+    session.key('enter', t=frame.t)
+    later = conducting('3/4', 100, 6, frame.t + 0.03)          # then a different pattern, as when changing tempo
+    shares = None
+    for frame in later:
+        FakePlayer.now = frame.t
+        hud.update(session, frame, session.update(frame))
+        shares = shares or dict(hud.shares)                     # as on the music's first frame
+    assert session.state == 'playing' and hud.shares == shares
+    assert max(shares, key=shares.get) == '4/4' and abs(sum(shares.values()) - 1) < 1e-9

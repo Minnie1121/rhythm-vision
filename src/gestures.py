@@ -1,5 +1,5 @@
-"""Playback command recognition: an open palm (lock in, pause, carry on), a fist as a volume slider and crossed
-forearms (back to Idle)."""
+"""Playback command recognition: an open palm (lock in, pause, carry on), a fist as a volume slider, V-sign swipes to
+pick another piece and crossed forearms (back to Idle)."""
 
 import math
 from collections import deque
@@ -7,8 +7,9 @@ from collections import deque
 import numpy as np
 
 from config import (CROSS_HOLD, FADER_HOLD, FADER_MAX, FADER_RELEASE, FADER_SETTLE, FADER_SPAN, FIST_FINGERS,
-                    FIST_FOLDED, PALM_BELOW_SHOULDER, PALM_COOLDOWN, PALM_EXTENDED, PALM_FAN, PALM_GAP, PALM_HOLD,
-                    PALM_REARM, PALM_STILL, PALM_THUMB, PALM_UPRIGHT)
+                    FIST_FOLDED, HAND_ON_WRIST, PALM_BELOW_SHOULDER, PALM_COOLDOWN, PALM_EXTENDED, PALM_FAN, PALM_GAP,
+                    PALM_HOLD, PALM_REARM, PALM_STILL, PALM_THUMB, PALM_UPRIGHT, PICK_HOLD, SWIPE_COOLDOWN,
+                    SWIPE_DISTANCE, SWIPE_TIME, SWIPE_V_RECENT, V_SPREAD)
 
 # MediaPipe hand landmarks: 0 is the wrist; (PIP joint, fingertip) of the index, middle, ring and little fingers
 HAND_WRIST = 0
@@ -228,3 +229,115 @@ class VolumeFader:
                     r.clear()
                 return volume
         return None
+
+
+def is_v_sign(hand, extended=PALM_EXTENDED, folded=FIST_FOLDED, spread=V_SPREAD):
+    """A V: the index and middle fingers straight (as in is_open_palm) and at least `spread` degrees apart, the ring
+    and little fingers curled (as in is_fist). The thumb is not checked."""
+    wrist = hand[HAND_WRIST][:2]
+    reach = [math.dist(wrist, hand[tip][:2]) / (math.dist(wrist, hand[pip][:2]) + 1e-9) for pip, tip in FINGERS]
+    if not (reach[0] >= extended and reach[1] >= extended and reach[2] <= folded and reach[3] <= folded):
+        return False
+    index = _direction(hand, KNUCKLES[0], FINGERS[0][1])
+    middle = _direction(hand, KNUCKLES[1], FINGERS[1][1])
+    return _angle(index, middle) >= spread
+
+
+class PieceSwipe:
+    """V-sign swipes of the free hand, for picking another piece, and the V held still, to play it.
+
+    A swipe: the hand showed a V within SWIPE_V_RECENT s and its wrist moved at least SWIPE_DISTANCE of the image width
+    sideways within SWIPE_TIME s; to the person's right is +1 (next), to their left -1. The wrist is followed on the
+    pose model (MotionFrame.wrists), which keeps a fast hand that the hand model loses to motion blur: mid-swipe the
+    fingers cannot be read. After a swipe, movement is ignored for SWIPE_COOLDOWN s and the V must be seen again, so
+    bringing the hand back slowly, or lowering it, is not a swipe back.
+
+    `hold_share` is how far (0-1) the V has been held still towards PICK_HOLD; `busy_side` is a hand that showed a V
+    in the last second, which must not be taken for the conducting hand or grab the volume. Sides are the pose wrists
+    the V hands are on (their hand-model labels when a frame has no pose wrists, as in tests).
+    """
+
+    def __init__(self, distance=SWIPE_DISTANCE, time=SWIPE_TIME, recent=SWIPE_V_RECENT, cooldown=SWIPE_COOLDOWN,
+                 hold=PICK_HOLD, still=PALM_STILL):
+        self.distance, self.time, self.recent, self.cooldown = distance, time, recent, cooldown
+        self.hold, self.still = hold, still
+        self.seen = {}                  # side -> last time a V was on it (forgotten after a swipe)
+        self.active = {}                # side -> last time it showed a V or swiped
+        self.track = {'left': deque(), 'right': deque()}    # (t, image x of the wrist)
+        self.held = {'left': deque(), 'right': deque()}     # (t, V hand's wrist) while the V is still
+        self.quiet_until = -np.inf
+        self.hold_share = 0.0
+        self.busy_side = None
+
+    @staticmethod
+    def _wrist_x(frame, side):
+        if frame.wrists:
+            return frame.wrists[side][0] if side in frame.wrists else None
+        return frame.hands[side][HAND_WRIST][0] if side in frame.hands else None
+
+    @staticmethod
+    def _v_hands(frame):
+        """{side: hand} of the hands showing a V."""
+        found = {}
+        for label, hand in frame.hands.items():
+            if not is_v_sign(hand):
+                continue
+            if not frame.wrists:
+                found[label] = hand
+                continue
+            point = hand[HAND_WRIST][:2]
+            side = min(frame.wrists, key=lambda s: math.dist(frame.wrists[s], point))
+            if math.dist(frame.wrists[side], point) <= HAND_ON_WRIST:
+                found[side] = hand
+        return found
+
+    def _clear(self):
+        for d in (*self.track.values(), *self.held.values()):
+            d.clear()
+
+    def update(self, frame, exclude=None):
+        """Feed one frame; return (step, held): step is +1, -1 or 0, held True on the frame the V has been held still
+        for PICK_HOLD s. The hand named by `exclude` (the conducting hand) is ignored."""
+        t, step, held = frame.t, 0, False
+        hands = {s: h for s, h in self._v_hands(frame).items() if s != exclude}
+        for side in hands:
+            self.seen[side] = self.active[side] = t
+        for side, track in self.track.items():
+            x = None if side == exclude else self._wrist_x(frame, side)
+            if x is None:
+                track.clear()
+                continue
+            track.append((t, x))
+            while track[0][0] < t - self.time:
+                track.popleft()
+            if t < self.quiet_until or t - self.seen.get(side, -np.inf) > self.recent:
+                continue
+            moved = track[0][1] - x         # the camera faces the person: moving to their right lowers the image x
+            if abs(moved) >= self.distance:
+                step = 1 if moved > 0 else -1
+                self.quiet_until, self.active[side] = t + self.cooldown, t
+                self.seen.pop(side)
+                self._clear()
+                break
+        self.hold_share = 0.0
+        for side, recent in self.held.items():
+            hand = hands.get(side)
+            if step or hand is None:
+                recent.clear()
+                continue
+            recent.append((t, tuple(hand[HAND_WRIST][:2])))
+            while len(recent) > 1 and recent[1][0] <= t - self.hold:
+                recent.popleft()
+            points = np.array([p for _, p in recent])
+            if np.linalg.norm(points - points.mean(0), axis=1).max() > self.still:
+                recent.clear()
+                recent.append((t, tuple(hand[HAND_WRIST][:2])))
+            self.hold_share = max(self.hold_share, min(1.0, (t - recent[0][0]) / self.hold))
+            if t - recent[0][0] >= self.hold - 1e-6:
+                held = True
+                self._clear()
+                self.hold_share = 0.0
+                break
+        busy = [s for s, seen in self.active.items() if t - seen <= 1.0]
+        self.busy_side = max(busy, key=self.active.get) if busy else None
+        return step, held

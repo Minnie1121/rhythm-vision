@@ -6,7 +6,7 @@ We build in five phases, each closed by a test that must pass before the next st
 
 ## Status
 
-Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Phase 5 is in progress: gestures are built, and the app's new screen (Arcade look, `hud.py`) is built and awaits a live check. Per-phase progress is under Phase progress below.
+Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Phase 5 is in progress: gestures are built, and the app's new screen (Arcade look, `hud.py`) the hand-above-head tempo change and V-swipe piece picking are built and await a live check. Per-phase progress is under Phase progress below.
 
 | Area | State | How it was checked |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missin
 | Phase 3: `tempo.py` phase-locked loop, `meter.py`, `RhythmTracker`, hand picker fix | Built | 90 pytest tests; synthetic meter 71/72, lock 4 beats, predictions 6-15 ms; recordings meter 19/24, predictions median 28-53 ms |
 | Phase 4: `catalog.py`, `player.py` (FluidSynth), `app.py` states and meter confirmation | Built, runs live | 101 pytest tests; note placement within 0.01 ms; played along with all 24 recordings offline (`evaluate.py --playback`) |
 | `gestures.py`, `visuals.py` | Built, runs live | pytest tests (open palm, crossed arms, volume lever, wrist trail) |
-| `hud.py`: the app screen, Arcade look (UI.md) | Built; live camera check pending | 139 pytest tests in all; screenshots of a synthetic session in every state |
+| `hud.py`: the app screen, Arcade look (UI.md) | Built; live camera check pending | 152 pytest tests in all; screenshots of a synthetic session in every state |
 
 ## Definitions to agree on
 
@@ -213,6 +213,21 @@ Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) a
   over 0.8 of the image width); opened or out of the frame for 0.5 s, it lets go (0.4 and 0.25 s at first;
   changed after Ruby's first live session, see the Nov 26 agent log). Same rules as the lever for the
   conducting hand, the hand picker and the held tempo. Synthetic tests only so far
+- [x] Screen round 3 (Ruby, Dec 3): patterns traced from `reference/conducting_patterns.png`, meter bars frozen
+  while the music plays, new hint text (see UI.md)
+- [x] Tempo change while playing (Ruby's design, Dec 3): the conducting hand raised above the head and held still
+  for 0.5 s freezes the music's tempo and starts a fresh tempo tracker (no new meter). The music keeps playing and
+  follows the new tempo once it is steady (locked). An open palm raised above the head counts as this gesture, not
+  as pause. Synthetic tests only so far
+- [x] Picking another piece while playing or paused (Ruby's design, Dec 3): V-sign swipes of the free hand step
+  through the pieces in the same meter (closest to the tempo first). The current piece plays on, and volume and
+  tempo are held. Holding the V still for 1 s plays the shown piece from a downbeat; an open palm keeps the current
+  one. Pieces load in a separate process, started with the app, so the camera loop does not freeze. Synthetic tests
+  only so far
+- [ ] V swipes live: how often MediaPipe reads the V, whether a swipe is missed or counted twice, and whether a V
+  held after a swipe plays a piece by accident
+- [ ] Tempo change live: whether raising the hand above the head is ever triggered by conducting, and how long the
+  new tempo takes to be followed
 - [ ] Fist slider on the recordings and live: how often MediaPipe loses a closed hand, and whether the free hand ever
   makes a fist while conducting (the flat hand grabbed 1 time in 26 recordings once the conducting hand was excluded)
 - [ ] Full benchmark on all recordings; end-to-end latency with a phone slow-motion video; demo set

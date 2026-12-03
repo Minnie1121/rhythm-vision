@@ -13,6 +13,8 @@ class MotionFrame:
     shoulder: tuple[float, float] | None = None  # shoulder on the conducting hand's side
     side: str | None = None                   # the conducting hand, 'left' or 'right' (the person's own)
     forearms: dict = field(default_factory=dict)  # 'left'/'right' -> (elbow, wrist), each (x, y) with y up; both seen
+    wrists: dict = field(default_factory=dict)    # 'left'/'right' -> pose wrist (x, y) in image space, if inside the
+                                                  # image: follows a fast hand the hand model loses to motion blur
 
 
 @dataclass

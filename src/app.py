@@ -8,9 +8,15 @@ States: Idle -> Ready -> Conducting -> Playing <-> Paused -> Idle.
   downbeat.
 - Playing: the music follows the conductor's beat and keeps the last tempo when the beats stop. With the conducting
   wrist out of the image for WRIST_GONE s the tempo is frozen; when the wrist is back, only a new steady tempo
-  (locked) changes it. An open palm pauses. A fist of the free hand, held still, grabs the volume; while it stays
-  closed, moving it to your right makes the music louder and to your left softer. Opening it (or leaving the frame)
-  lets go. The tempo is held while the volume is held.
+  (locked) changes it. To change the tempo on purpose, raise the conducting hand above the head and hold it still
+  (START_HOLD s), then conduct the new tempo: the music keeps its tempo until the new one is steady, then follows it
+  (the meter stays the chosen one; only the tempo is found again). An open palm pauses. A fist of the free hand,
+  held still, grabs the volume; while it stays closed, moving it to your right makes the music louder and to your
+  left softer. Opening it (or leaving the frame) lets go. The tempo is held while the volume is held.
+  To pick another piece (also while paused), swipe a V sign of the free hand to your right for the next one in line
+  (pieces in the same meter, closest to the tempo first) or to your left for the previous one; the current piece
+  plays on meanwhile, and the volume and tempo are held. Hold the V still (PICK_HOLD s) to play the shown piece from
+  a downbeat, or show an open palm to keep the current one.
 - Paused: an open palm carries on.
 Esc, or the forearms crossed in an X and held, goes back to Idle from any state; q quits.
 
@@ -32,7 +38,7 @@ import numpy as np
 
 from catalog import load_catalog, pick_tracks
 from config import BEATS_PER_BAR, PLAYER_LEAD_BEATS, START_HOLD, START_STILL, WRIST_GONE
-from gestures import CrossedArms, PalmGesture, VolumeFader
+from gestures import CrossedArms, PalmGesture, PieceSwipe, VolumeFader
 from rhythm import RhythmTracker
 
 METER_KEYS = {'2': '2/4', '3': '3/4', '4': '4/4', '6': '6/8'}
@@ -40,14 +46,21 @@ SAVE_FPS = 30   # frame rate of a saved screen video (--save)
 
 
 class StartGesture:
-    """The conducting wrist above its shoulder and still (within START_STILL of its mean) for START_HOLD s."""
+    """The conducting wrist above its shoulder (or with above='head', above the nose) and still (within START_STILL of
+    its mean) for START_HOLD s."""
 
-    def __init__(self, hold=START_HOLD, still=START_STILL):
-        self.hold, self.still = hold, still
+    def __init__(self, hold=START_HOLD, still=START_STILL, above='shoulder'):
+        self.hold, self.still, self.above = hold, still, above
         self.recent = deque()
 
+    @property
+    def raised(self):
+        """The wrist was raised high enough on the latest frame."""
+        return bool(self.recent)
+
     def update(self, frame):
-        raised = frame.wrist is not None and frame.shoulder is not None and frame.wrist[1] > frame.shoulder[1]
+        level = frame.head if self.above == 'head' else frame.shoulder
+        raised = frame.wrist is not None and level is not None and frame.wrist[1] > level[1]
         if not raised:
             self.recent.clear()
             return False
@@ -58,6 +71,48 @@ class StartGesture:
             return False
         points = np.array([w for _, w in self.recent])
         return bool(np.linalg.norm(points - points.mean(0), axis=1).max() <= self.still)
+
+
+def _warm_up():
+    """Run in the loader's process when it starts: the imports and the beat data every piece needs (about 30 s)."""
+    import pretty_midi  # noqa: F401
+    from catalog import asap_segments
+    asap_segments()
+
+
+class PieceLoader:
+    """Loads pieces (player.load_track) in a separate process: parsing a MIDI file takes 1-3 s of Python (Dec 3, Ruby's
+    Mac), which in the app's own process would freeze the camera loop or, in a thread, compete with the audio callback
+    for Python's lock. `get(track)` returns a Future; a piece asked for again is not loaded again. The process starts
+    and reads the beat data when the loader is made, so it is ready before anyone picks a piece. With `inline`
+    (tests), pieces load at once in this process."""
+
+    def __init__(self, inline=False):
+        self.inline, self.pool, self.futures = inline, None, {}
+        if not inline:
+            from concurrent.futures import ProcessPoolExecutor
+            from multiprocessing import get_context
+            self.pool = ProcessPoolExecutor(1, mp_context=get_context('spawn'))
+            self.pool.submit(_warm_up)
+
+    def get(self, track):
+        from concurrent.futures import Future
+        key = (track.midi_filename, float(track.start))
+        if key not in self.futures:
+            if self.inline:
+                from player import load_track
+                future = Future()
+                future.set_result(load_track(track))
+            else:
+                from player import load_track
+                future = self.pool.submit(load_track, track)
+            self.futures[key] = future
+        return self.futures[key]
+
+    def close(self):
+        if self.pool is not None:
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            self.pool = None
 
 
 def default_player(score, clock, volume=1.0):
@@ -72,7 +127,7 @@ class Session:
     `latency` and `renderer.finished`; tests pass a fake one.
     """
 
-    def __init__(self, catalog=None, make_player=default_player):
+    def __init__(self, catalog=None, make_player=default_player, loader=None):
         if catalog is None:
             import pretty_midi  # noqa: F401  (fail at start, not when the music should begin)
             from catalog import asap_segments
@@ -82,20 +137,29 @@ class Session:
             asap_segments()     # read now, so starting a track does not stall the camera loop
         self.catalog = catalog
         self.make_player = make_player
+        self.loader = loader or PieceLoader()
         self.player = self.track = None
         self.beats = []
         self.cross = CrossedArms()      # kept across states, so one crossing is one command
         self._idle()
 
     def _idle(self):
-        if self.player is not None:
-            self.player.stop()
+        for player in (self.player, getattr(self, 'old_player', None)):
+            if player is not None:
+                player.stop()
         self.state, self.player, self.track = 'idle', None, None
+        self.old_player = self.old_until = None     # the previous piece, playing on until the picked one begins
+        self.swipe = PieceSwipe()
+        self.choices, self.choice = None, 0     # pieces in line (the meter's, closest to the tempo first), playing
+        self.browsing = None    # the piece shown while picking another (index in choices), None when not picking
+        self.pending = None     # the piece picked and being loaded (index in choices), None otherwise
         self.start_gesture = StartGesture()
         self.palm = PalmGesture()
         self.fader = VolumeFader()
         self.tracker = None
         self.following = True       # the music follows the tracker's grid (False: tempo frozen, wrist was gone)
+        self.new_tempo = StartGesture(above='head')     # hand raised above the head while playing: a new tempo
+        self.changing_tempo = False     # the tempo is frozen because of that gesture, until the new one is steady
         self.wrist_seen = None      # last time the conducting wrist was inside the image
         self.side = None            # the conducting hand while the music follows it; the other hand cannot take over
         self.last_side = None       # the conducting hand in the latest frame
@@ -115,6 +179,34 @@ class Session:
             return None
         self.last_side = frame.side
         palm = self.palm.update(frame) and not self.cross.crossed and not self.fader.engaged
+        if self.state in ('playing', 'paused'):
+            # The V hand is the free one; with the tempo frozen nobody conducts, so either hand may swipe
+            step, held = self.swipe.update(frame, exclude=frame.side if self.following else None)
+            if self.cross.crossed or self.fader.engaged:
+                step, held = 0, False
+            if step:
+                current = self.choice if self.browsing is None else self.browsing
+                self.browsing = int(np.clip(current + step, 0, len(self.choices) - 1))
+                self.loader.get(self.choices.iloc[self.browsing])   # start loading it while the conductor decides
+            if held and self.browsing is not None:
+                self.pending = self.browsing if self.browsing != self.choice else None
+                self.browsing = None
+            if self.pending is not None:
+                future = self.loader.get(self.choices.iloc[self.pending])
+                if future.done():
+                    index, self.pending = self.pending, None
+                    try:
+                        self._switch(index, future.result(), frame.t)
+                    except Exception as error:      # a broken file: keep the current piece
+                        print(f'Could not load {self.choices.iloc[index].title}: {error}')
+            if palm and self.browsing is not None:      # an open palm keeps the current piece (instead of pausing)
+                self.browsing, palm = None, False
+        if self.state == 'playing':
+            raised = (self.new_tempo.update(frame) and not self.cross.crossed and self.fader.busy_side is None
+                      and not palm and not self.picking)
+            palm = palm and not self.new_tempo.raised   # an open hand raised above the head asks for a new tempo
+            if raised:
+                self._change_tempo()
         self.beats, tempo = self.tracker.update(frame)
         if self.state == 'ready' and self.tracker.first_beat is not None:
             self.state = 'conducting'
@@ -126,7 +218,9 @@ class Session:
                 self.clock.hold(self.state == 'paused')
             # Only the free hand grabs the volume; with the tempo frozen nobody conducts, so either hand may
             conducting = frame.side if self.following else None
-            volume = None if self.cross.crossed else self.fader.update(frame, self.player.volume, exclude=conducting)
+            # The volume is held while picking a piece (and a V misread as a fist cannot grab it)
+            volume = (None if self.cross.crossed or self.picking else
+                      self.fader.update(frame, self.player.volume, exclude=conducting))
             if volume is not None:
                 self.player.volume = volume
             self._follow(frame)
@@ -139,12 +233,19 @@ class Session:
         return self.fader.busy_side if self.state in ('playing', 'paused') else None
 
     @property
+    def picking(self):
+        """Picking another piece: one is shown, or a hand showed a V in the last second."""
+        return self.state in ('playing', 'paused') and (self.browsing is not None or self.swipe.busy_side is not None)
+
+    @property
     def hand_kept_off(self):
         """The hand the conducting-hand picker must not choose: the volume hand, or while the music follows the
         conductor, the free hand (so moving the other arm cannot change the tempo). With the tempo frozen (the
         conducting wrist was gone) either hand may conduct again."""
         if self.fader_side is not None:
             return self.fader_side
+        if self.state in ('playing', 'paused') and self.swipe.busy_side is not None:
+            return self.swipe.busy_side
         if self.state in ('playing', 'paused') and self.following and self.side is not None:
             return 'left' if self.side == 'right' else 'right'
         return None
@@ -176,24 +277,60 @@ class Session:
         return max(recent, key=lambda i: drops[i]) if recent else tracker.pll.index
 
     def _play(self, meter, t=None):
-        from player import ConductorClock, load_track
-        pll = self.tracker.pll
-        self.track = pick_tracks(self.catalog, meter, pll.bpm, n=1).iloc[0]
-        score = load_track(self.track)
+        from player import ConductorClock
+        self.choices = pick_tracks(self.catalog, meter, self.tracker.pll.bpm, n=len(self.catalog))
+        self.choice, self.browsing, self.meter = 0, None, meter
         clock = ConductorClock()
         clock.set_grid(*self._grid())
-        self.clock, self.meter = clock, meter
+        # The first piece loads here, as before (1-3 s): the loader's process may still be starting up
+        from player import load_track
+        track = self.choices.iloc[0]
+        first_sound = self._start_track(track, load_track(track), clock, t, self._downbeat(meter))
+        self.state, self.following, self.wrist_seen = 'playing', True, t or first_sound
+        self.side = self.last_side
+
+    def _start_track(self, track, score, clock, t, downbeat):
+        """Start `track` on `clock`, its beat 0 on the first grid downbeat (downbeat + whole bars) that leaves time for
+        any pickup notes, PLAYER_LEAD_BEATS after the first sound (the music must not start before the sound card
+        has). Return the first sound's time."""
+        self.track, self.clock = track, clock
         self.player = self.make_player(score, clock)
         first_sound = self.player.start()
-        # Score beat 0 falls on the first downbeat leaving time for any pickup notes, PLAYER_LEAD_BEATS after the
-        # first sound (the music must not start before the sound card has)
         now = clock.grid_position(max(first_sound, t or first_sound))
-        per_bar, downbeat = BEATS_PER_BAR[meter], self._downbeat(meter)
+        per_bar = BEATS_PER_BAR[self.meter]
         earliest = now + PLAYER_LEAD_BEATS - score.first
         start = downbeat + per_bar * int(np.ceil((earliest - downbeat) / per_bar))
         clock.start(0.0, start)
-        self.state, self.following, self.wrist_seen = 'playing', True, t or first_sound
-        self.side = self.last_side
+        self.score_first = score.first
+        return first_sound
+
+    def _switch(self, index, score, t):
+        """Play the picked piece from a downbeat of the current music, at its tempo and volume. While playing, the
+        current piece plays on until the new one's first note; while paused, it stops now and the new piece waits,
+        held, for the pause to end."""
+        from player import ConductorClock
+        old, old_clock = self.player, self.clock
+        clock = ConductorClock()
+        clock.set_grid(*old_clock.grid)
+        clock.hold(old_clock.held)
+        downbeat = int(round(old_clock.offset))     # the grid beat of the current piece's beat 0, a downbeat
+        if self.old_player is not None:
+            self.old_player.stop()
+        self.choice = index
+        self._start_track(self.choices.iloc[index], score, clock, t, downbeat)
+        self.player.volume = old.volume
+        if old_clock.held:
+            old.stop()
+            self.old_player = None
+        else:
+            self.old_player, self.old_until = old, clock.offset + self.score_first
+
+    def _change_tempo(self):
+        """The conductor asked for a new tempo: keep the music at its tempo and find the tempo again from scratch
+        (a fresh tracker; the meter is not asked again), then follow it once it is steady (_follow)."""
+        self.following, self.changing_tempo, self.tracker = False, True, RhythmTracker()
+        self.new_tempo = StartGesture(above='head')
+        self.epoch += 1
 
     def _grid(self):
         pll = self.tracker.pll
@@ -205,6 +342,9 @@ class Session:
         Without beats the grid keeps its last tempo, so the music does too. Once the wrist has been out of the image
         for WRIST_GONE s the music stops following: the tracker starts afresh, and the music takes its grid again
         only when the returning wrist has conducted a steady (locked) tempo."""
+        if self.old_player is not None and self.clock.grid_position(frame.t) >= self.old_until:
+            self.old_player.stop()
+            self.old_player = None
         if self.player.renderer.finished:
             self._idle()
             return
@@ -215,8 +355,8 @@ class Session:
             self.following, self.tracker = False, RhythmTracker()
             self.epoch += 1
         elif not self.following and self.tracker.lock.locked:
-            self.following, self.side = True, frame.side
-        if self.following and self.fader.busy_side is None:   # the tempo is held while the volume hand is busy
+            self.following, self.side, self.changing_tempo = True, frame.side, False
+        if self.following and self.fader.busy_side is None and not self.picking:  # held while those hands are busy
             self.clock.set_grid(*self._grid())
 
     def message(self, tempo):
@@ -240,10 +380,13 @@ class Session:
         frozen = '' if self.following else ' (held: conduct a steady beat to change it)'
         return [f'Playing: {title}', f'{bpm:.0f} BPM{frozen}, recorded at {self.track.bpm:.0f}',
                 'Open palm to pause, cross arms or Esc to stop',
+                'Hand above your head, held still, then conduct: a new tempo',
+                'V sign swiped right or left: another piece; V held still plays it',
                 'Fist, held still: slide it right for louder, left for softer; open it to let go']
 
     def close(self):
         self._idle()
+        self.loader.close()
 
 
 def replay_frames(folder):

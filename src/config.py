@@ -96,6 +96,17 @@ FADER_RELEASE = 0.5         # s without the fist after which the volume is let g
 FADER_SETTLE = 1.0          # s after letting go during which the dropping hand still cannot conduct or move the tempo
 FADER_MAX = 2.0             # loudest volume (1.0 is the normal level; loud chords clip above about 1.5)
 
+# Picking another piece while playing or paused (gestures.py, Dec 3, Ruby's design): a V sign (index and middle
+# fingers up and apart) of the free hand swiped to the person's right shows the next piece in line, to their left the
+# previous one, silently while the current piece plays on; the V held still plays the shown piece, an open palm keeps
+# the current one. Volume and tempo are held while picking. Swipes, not a held drag, so the arm can rest meanwhile
+V_SPREAD = 10.0             # degrees at least between the index and middle fingers (side by side is not a V)
+SWIPE_DISTANCE = 0.12       # image widths the wrist must move sideways ...
+SWIPE_TIME = 0.4            # ... within this many s
+SWIPE_V_RECENT = 0.5        # s: the hand must have shown the V this recently (mid-swipe the fingers blur)
+SWIPE_COOLDOWN = 0.6        # s after a swipe during which the hand can come back without swiping back
+PICK_HOLD = 1.0             # s the V must be held still to play the shown piece (longer than the pause before a swipe)
+
 # Crossed forearms (gestures.py): back to Idle, as Esc
 CROSS_HOLD = 0.5            # s the forearms must stay crossed
 

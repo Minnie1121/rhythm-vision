@@ -41,14 +41,17 @@ class FakePlayer:
         self.stopped = True
 
 
-def make_session(monkeypatch):
+def make_session(monkeypatch, titles=('T',)):
     from player import Score
     score = Score('4/4', np.array([0.0, 0.5]), np.array([2, 0]), np.array([60, 60]), np.array([80, 0]), end=400.0)
     monkeypatch.setattr('player.load_track', lambda track: score)
-    catalog = pd.DataFrame([{'composer': 'C', 'title': 'T', 'midi_filename': 'x.midi', 'start': 0.0, 'end': 9.0,
-                             'meter': '4/4', 'bpm': 92.0, 'steady': 0.9, 'bars': 4, 'duration': 9.0}])
+    catalog = pd.DataFrame([{'composer': 'C', 'title': title, 'midi_filename': 'x.midi', 'start': 0.0, 'end': 9.0,
+                             'meter': '4/4', 'bpm': 92.0 + i, 'steady': 0.9, 'bars': 4, 'duration': 9.0}
+                            for i, title in enumerate(titles)])
     players = []
-    session = Session(catalog, make_player=lambda s, c: players.append(FakePlayer(s, c)) or players[-1])
+    from app import PieceLoader
+    session = Session(catalog, make_player=lambda s, c: players.append(FakePlayer(s, c)) or players[-1],
+                      loader=PieceLoader(inline=True))
     states = []
 
     def feed(frames):
@@ -235,3 +238,106 @@ def test_saved_sound_lines_up_with_the_video(tmp_path):
         (tmp_path / 'screen.mp4').write_bytes(b'')
         combine_video_and_sound(tmp_path)
         assert (tmp_path / 'screen.mp4').exists() and (tmp_path / 'audio.wav').exists()
+
+
+def above_head(t0, seconds, palm=False):
+    """The conducting hand raised above the head and held still (optionally as an open palm)."""
+    from test_gestures import hand
+    return [MotionFrame(t=t0 + t, wrist=(0.5, 0.85), head=(0.5, 0.7), shoulder=(0.5, 0.5), side='right',
+                        hands={'right': hand()} if palm else {}) for t in np.arange(0, seconds, 1 / 30)]
+
+
+def test_hand_above_head_asks_for_a_new_tempo_and_the_music_keeps_playing(monkeypatch):
+    session, players, states, feed = make_session(monkeypatch)
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 90, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    period, t = session.clock.grid[2], take[-1].t
+    feed(above_head(t, 0.3))                                     # not held long enough yet
+    assert session.following
+    feed(above_head(t + 0.3, 0.5))
+    assert session.changing_tempo and not session.following and session.state == 'playing'
+    assert session.clock.grid[2] == period and not players[-1].stopped
+    faster = conducting('4/4', 120, 6, t + 0.8)
+    feed(faster[:20])                                            # no steady new beat yet: the music keeps 90
+    assert abs(session.clock.grid[2] / period - 1) < 0.01
+    feed(faster[20:])
+    assert session.following and not session.changing_tempo and abs(60 / session.clock.grid[2] - 120) < 5
+    assert session.meter == '4/4' and 'paused' not in states and len(players) == 1
+
+
+def test_open_palm_above_the_head_is_a_new_tempo_not_a_pause(monkeypatch):
+    session, players, states, feed = make_session(monkeypatch)
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 90, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    feed(above_head(take[-1].t, 1.0, palm=True))
+    assert session.state == 'playing' and session.changing_tempo
+
+
+def v_frames(t0, seconds, x=0.5, to=None, side='left'):
+    """The free hand showing a V, still at x or moving to `to` over the time."""
+    from test_gestures import v_hand
+    return [MotionFrame(t=t0 + t, wrist=None, head=None, shoulder=(0.5, 0.0),
+                        hands={side: v_hand(x=x + ((to - x) * t / seconds if to is not None else 0))})
+            for t in np.arange(0, seconds, 1 / 30)]
+
+
+def swipe(t0, to_right=True):
+    """A quick V swipe (0.2 s) to the person's right (image left) or left, then the hand lowered out of view."""
+    frames = v_frames(t0, 0.2, 0.5, 0.3 if to_right else 0.7)
+    return frames + gone(t0 + 0.2, 0.8)
+
+
+def playing_session(monkeypatch, titles=('A', 'B', 'C')):
+    session, players, states, feed = make_session(monkeypatch, titles)
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    return session, players, states, feed, take[-1].t
+
+
+def test_v_swipes_pick_another_piece_held_still_plays_it(monkeypatch):
+    session, players, states, feed, t = playing_session(monkeypatch)
+    first, volume, period = session.track.title, players[-1].volume, session.clock.grid[2]
+    order = list(session.choices.title)
+    feed(swipe(t))
+    assert session.browsing == 1 and len(players) == 1            # shown, not played yet
+    feed(swipe(t + 1.0))
+    feed(swipe(t + 2.0))                                          # the end of the line: stays on the last
+    assert session.browsing == 2
+    feed(swipe(t + 3.0, to_right=False))
+    assert session.browsing == 1 and session.track.title == first
+    assert players[-1].volume == volume and session.clock.grid[2] == period
+    feed(v_frames(t + 4.0, 1.2))                                  # V held still: play it
+    assert session.browsing is None and len(players) == 2 and session.track.title == order[1] != first
+    assert players[-1].volume == volume and session.state == 'playing'
+    assert not players[0].stopped and session.old_player is players[0]   # the old piece plays on until the new begins
+    feed(gone(t + 5.2, 4.0))
+    assert players[0].stopped and session.old_player is None
+
+
+def test_open_palm_keeps_the_current_piece_while_picking(monkeypatch):
+    session, players, states, feed, t = playing_session(monkeypatch)
+    feed(swipe(t))
+    assert session.browsing == 1
+    feed(gone(t + 1.0, 0.5, palm=True))
+    assert session.browsing is None and session.state == 'playing' and len(players) == 1
+
+
+def test_slow_return_after_a_swipe_is_not_a_swipe_back(monkeypatch):
+    session, players, states, feed, t = playing_session(monkeypatch)
+    feed(v_frames(t, 0.2, 0.5, 0.3) + v_frames(t + 0.2, 1.5, 0.3, 0.5))     # out fast, back slowly, V still shown
+    assert session.browsing == 1
+
+
+def test_piece_picked_while_paused_waits_for_the_pause_to_end(monkeypatch):
+    session, players, states, feed, t = playing_session(monkeypatch)
+    feed(gone(t, 0.5, palm=True))
+    assert session.state == 'paused'
+    feed(swipe(t + 1.0))
+    feed(v_frames(t + 2.0, 1.2))
+    assert len(players) == 2 and players[0].stopped and session.clock.held and session.state == 'paused'

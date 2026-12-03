@@ -1,7 +1,7 @@
 import numpy as np
 
 from events import MotionFrame
-from gestures import PalmGesture, is_open_palm
+from gestures import PalmGesture, PieceSwipe, is_fist, is_open_palm, is_v_sign
 
 SHOULDER = (0.5, 0.5)       # conductor view, y up
 
@@ -165,3 +165,46 @@ def test_moving_fist_does_not_grab_the_volume_and_the_conducting_hand_never_does
         fader.update(MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER, hands={'left': fist()}), 1.0,
                      exclude='left')
     assert not fader.engaged
+
+
+def v_hand(x=0.3, y=0.4, together=False):
+    """A V sign: index and middle fingers straight (apart, or side by side), ring and little fingers folded."""
+    points = hand(x, y, spread=not together)
+    for k in (2, 3):
+        points[8 + 4 * k] = [points[5 + 4 * k][0], points[5 + 4 * k][1] + 0.01, 0.0]
+    return points
+
+
+def test_v_sign():
+    assert is_v_sign(v_hand())
+    assert not is_fist(v_hand())                                # two fingers up is not a fist
+    assert not is_v_sign(hand()) and not is_v_sign(hand(open_=False))
+    assert not is_v_sign(v_hand(together=True))                 # fingers side by side
+
+
+def test_v_swipes_step_once_each_way_and_a_still_v_is_held():
+    def seq(t0, seconds, x0, x1, side='left'):
+        return [MotionFrame(t=t0 + t, wrist=None, head=None, shoulder=SHOULDER,
+                            hands={side: v_hand(x=x0 + (x1 - x0) * t / seconds)}) for t in np.arange(0, seconds, 1 / 30)]
+    swipe = PieceSwipe()
+    steps = [swipe.update(f)[0] for f in seq(0, 0.2, 0.5, 0.3)]           # to the person's right (image left)
+    assert [s for s in steps if s] == [1]
+    steps = [swipe.update(f)[0] for f in seq(0.2, 1.5, 0.3, 0.5)]         # back slowly
+    assert not any(steps)
+    steps = [swipe.update(f)[0] for f in seq(1.7, 0.2, 0.5, 0.7)]         # to their left
+    assert [s for s in steps if s] == [-1]
+    still = [swipe.update(f)[1] for f in seq(3.0, 1.5, 0.5, 0.5)]
+    assert still.index(True) >= 29 and sum(still) == 1                    # held still for a second: once
+    assert not any(PieceSwipe().update(f, exclude='left')[0] for f in seq(5.0, 0.2, 0.5, 0.3))   # conducting hand
+    moving = [MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER, hands={'left': hand(x=0.5 - t)})
+              for t in np.arange(0, 0.3, 1 / 30)]
+    assert not any(PieceSwipe().update(f)[0] for f in moving)             # an open hand moving is not a swipe
+
+
+def test_swipe_follows_the_pose_wrist_when_the_fingers_blur():
+    swipe, steps = PieceSwipe(), []
+    for i, t in enumerate(np.arange(0, 0.3, 1 / 30)):
+        x = 0.5 - t
+        hands = {'left': v_hand(x=x)} if i < 2 else {}                      # V seen at the start only
+        steps.append(swipe.update(MotionFrame(t=t, wrist=None, head=None, hands=hands, wrists={'right': (x, 0.4)}))[0])
+    assert [s for s in steps if s] == [1]

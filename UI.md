@@ -25,6 +25,27 @@ title fits; the BPM number sits further left; the volume bar is drawn exactly as
 speaker icon, 0-100 below it), its outline turning pink while the fist holds it. Volume is now a fist slid sideways
 (see PLAN.md, Phase 5).
 
+Third round (Ruby, Dec 3):
+- While picking a track, the "HEARD x/x" line is gone (the meter panel and pattern card already show it), and the
+  first hint reads "LEFT OPEN PALM/ENTER KEY = PLAY". Either hand's palm still works; the text names the free hand.
+- The meter bars freeze once the music starts, at the tracker's scores at that moment. They stay frozen while the
+  conductor changes tempo, since the meter is not asked again.
+- While playing, a fourth hint, "HAND ABOVE HEAD = NEW TEMPO", and the status "CONDUCT THE NEW TEMPO" until the
+  new tempo is steady. The pattern card is shorter so four hint chips fit below it, and the volume capsule matches
+  the card's height.
+- The pattern card draws the patterns traced from `reference/conducting_patterns.png` (2/4, 3/4, 4/4 and the slower
+  6/8) instead of the hand-made bouncing shapes. Beat dots and numbers are placed as in the reference, and the
+  butter square glides along the traced path from beat to beat.
+
+Picking another piece (Ruby, Dec 3):
+- The now-playing strip says "V = CHANGE PIECE" on its right.
+- While picking, the strip turns pink and shows "PICK n/N", the shown piece with "(PLAYING)" if it is the current
+  one, and arrows that dim at either end of the line. A mint bar fills along the strip's bottom while the V is held
+  still.
+- The hint chips switch to "SWIPE V = NEXT / BACK", "HOLD V STILL = PLAY IT", "OPEN PALM = KEEP CURRENT" and
+  "CROSS ARMS = STOP". The status line reads "PICK A PIECE: SWIPE V", then "LOADING YOUR PIECE..." until the new
+  piece starts.
+
 ## Earlier plan (Nov 23, superseded by the Arcade look above)
 
 Make the launched app (`src/app.py` window) look like a modern product. **Visuals only — session logic, states, gestures and timing stay exactly as they are.**
