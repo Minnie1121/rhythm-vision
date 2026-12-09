@@ -20,7 +20,7 @@ Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missin
 | Phase 3: `tempo.py` phase-locked loop, `meter.py`, `RhythmTracker`, hand picker fix | Built | 90 pytest tests; synthetic meter 71/72, lock 4 beats, predictions 6-15 ms; recordings meter 19/24, predictions median 28-53 ms |
 | Phase 4: `catalog.py`, `player.py` (FluidSynth), `app.py` states and meter confirmation | Built, runs live | 101 pytest tests; note placement within 0.01 ms; played along with all 24 recordings offline (`evaluate.py --playback`) |
 | `gestures.py`, `visuals.py` | Built, runs live | pytest tests (open palm, crossed arms, volume lever, wrist trail) |
-| `hud.py`: the app screen, Arcade look (UI.md) | Built; live camera check pending | 152 pytest tests in all; screenshots of a synthetic session in every state |
+| `hud.py`: the app screen, Arcade look (UI.md) | Built; live camera check pending | 155 pytest tests in all; screenshots of a synthetic session in every state |
 
 ## Definitions to agree on
 
@@ -224,6 +224,11 @@ Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) a
   tempo are held. Holding the V still for 1 s plays the shown piece from a downbeat; an open palm keeps the current
   one. Pieces load in a separate process, started with the app, so the camera loop does not freeze. Synthetic tests
   only so far
+- [x] Picker fix (Dec 8): replaying Ruby's three Nov 26 sessions showed the picker opening by itself 3 times (the
+  conducting hand read as a V on single frames while the tempo was frozen) and staying open up to 103 s, holding the
+  tempo. Now only the free hand swipes, the V must be seen on 3 frames, the tempo is held only while a V is up, and an
+  unused picker closes after 20 s. The hand-above-head hold is 1 s (was 0.5 s: it fired 1-3 times per session by
+  accident). Replayed: the picker never opens, and the tempo reaches the music as often as without the V code
 - [ ] V swipes live: how often MediaPipe reads the V, whether a swipe is missed or counted twice, and whether a V
   held after a swipe plays a piece by accident
 - [ ] Tempo change live: whether raising the hand above the head is ever triggered by conducting, and how long the

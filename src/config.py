@@ -66,6 +66,9 @@ PLAYER_LEAD_BEATS = 1.0     # the music's first note comes at least this many be
 
 # App states (app.py)
 START_HOLD = 0.5            # s the raised hand must be held still to start
+NEW_TEMPO_HOLD = 1.0        # s the hand must be held still above the head to ask for a new tempo while playing. Dec 8:
+                            # at 0.5 s it fired 1-3 times in each of Ruby's three Nov 26 sessions (recorded before the
+                            # gesture existed: a hand at the face or hair)
 START_STILL = 0.03          # image units: "still" means within this distance of its mean position
 WRIST_GONE = 1.0            # s with the conducting wrist out of the image after which the music keeps its tempo
                             # and only a newly steady (locked) tempo from the returning wrist may change it
@@ -99,11 +102,17 @@ FADER_MAX = 2.0             # loudest volume (1.0 is the normal level; loud chor
 # Picking another piece while playing or paused (gestures.py, Dec 3, Ruby's design): a V sign (index and middle
 # fingers up and apart) of the free hand swiped to the person's right shows the next piece in line, to their left the
 # previous one, silently while the current piece plays on; the V held still plays the shown piece, an open palm keeps
-# the current one. Volume and tempo are held while picking. Swipes, not a held drag, so the arm can rest meanwhile
+# the current one. The volume is held while picking, the tempo only while a V is up. Swipes, not a held drag, so the
+# arm can rest meanwhile. Dec 8: in Ruby's Nov 26 sessions the conducting hand looked like a V on single frames, and
+# with the tempo frozen it was allowed to swipe: the picker opened by itself 3 times and stayed open (up to 103 s),
+# holding the tempo. Now the conducting hand never swipes, the V must be seen on several frames, and an unused picker
+# closes by itself
 V_SPREAD = 10.0             # degrees at least between the index and middle fingers (side by side is not a V)
 SWIPE_DISTANCE = 0.12       # image widths the wrist must move sideways ...
 SWIPE_TIME = 0.4            # ... within this many s
-SWIPE_V_RECENT = 0.5        # s: the hand must have shown the V this recently (mid-swipe the fingers blur)
+SWIPE_V_RECENT = 0.5        # s: the hand must have shown the V this recently (mid-swipe the fingers blur) ...
+SWIPE_V_FRAMES = 3          # ... on at least this many frames (one misread frame is not a V)
+PICK_TIMEOUT = 20.0         # s without a swipe after which the picker closes, keeping the current piece
 SWIPE_COOLDOWN = 0.6        # s after a swipe during which the hand can come back without swiping back
 PICK_HOLD = 1.0             # s the V must be held still to play the shown piece (longer than the pause before a swipe)
 

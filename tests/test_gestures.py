@@ -205,6 +205,15 @@ def test_swipe_follows_the_pose_wrist_when_the_fingers_blur():
     swipe, steps = PieceSwipe(), []
     for i, t in enumerate(np.arange(0, 0.3, 1 / 30)):
         x = 0.5 - t
-        hands = {'left': v_hand(x=x)} if i < 2 else {}                      # V seen at the start only
+        hands = {'left': v_hand(x=x)} if i < 3 else {}                      # V seen at the start only
         steps.append(swipe.update(MotionFrame(t=t, wrist=None, head=None, hands=hands, wrists={'right': (x, 0.4)}))[0])
     assert [s for s in steps if s] == [1]
+
+
+
+def test_one_v_shaped_frame_is_not_a_swipe():
+    swipe = PieceSwipe()
+    seq = [MotionFrame(t=t, wrist=None, head=None, shoulder=SHOULDER,
+                       hands={'left': v_hand(x=0.5 - t) if i == 0 else hand(x=0.5 - t)})
+           for i, t in enumerate(np.arange(0, 0.4, 1 / 30))]
+    assert not any(swipe.update(f)[0] for f in seq)

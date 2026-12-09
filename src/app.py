@@ -9,14 +9,15 @@ States: Idle -> Ready -> Conducting -> Playing <-> Paused -> Idle.
 - Playing: the music follows the conductor's beat and keeps the last tempo when the beats stop. With the conducting
   wrist out of the image for WRIST_GONE s the tempo is frozen; when the wrist is back, only a new steady tempo
   (locked) changes it. To change the tempo on purpose, raise the conducting hand above the head and hold it still
-  (START_HOLD s), then conduct the new tempo: the music keeps its tempo until the new one is steady, then follows it
+  (NEW_TEMPO_HOLD s), then conduct the new tempo: the music keeps its tempo until the new one is steady, then follows it
   (the meter stays the chosen one; only the tempo is found again). An open palm pauses. A fist of the free hand,
   held still, grabs the volume; while it stays closed, moving it to your right makes the music louder and to your
   left softer. Opening it (or leaving the frame) lets go. The tempo is held while the volume is held.
   To pick another piece (also while paused), swipe a V sign of the free hand to your right for the next one in line
   (pieces in the same meter, closest to the tempo first) or to your left for the previous one; the current piece
-  plays on meanwhile, and the volume and tempo are held. Hold the V still (PICK_HOLD s) to play the shown piece from
-  a downbeat, or show an open palm to keep the current one.
+  plays on meanwhile, and the volume is held (the tempo only while a V is up). Hold the V still (PICK_HOLD s) to
+  play the shown piece from a downbeat, or show an open palm to keep the current one; after PICK_TIMEOUT s without a
+  swipe the current one is kept. The conducting hand never swipes.
 - Paused: an open palm carries on.
 Esc, or the forearms crossed in an X and held, goes back to Idle from any state; q quits.
 
@@ -37,7 +38,7 @@ from time import monotonic, sleep
 import numpy as np
 
 from catalog import load_catalog, pick_tracks
-from config import BEATS_PER_BAR, PLAYER_LEAD_BEATS, START_HOLD, START_STILL, WRIST_GONE
+from config import BEATS_PER_BAR, NEW_TEMPO_HOLD, PICK_TIMEOUT, PLAYER_LEAD_BEATS, START_HOLD, START_STILL, WRIST_GONE
 from gestures import CrossedArms, PalmGesture, PieceSwipe, VolumeFader
 from rhythm import RhythmTracker
 
@@ -152,13 +153,14 @@ class Session:
         self.swipe = PieceSwipe()
         self.choices, self.choice = None, 0     # pieces in line (the meter's, closest to the tempo first), playing
         self.browsing = None    # the piece shown while picking another (index in choices), None when not picking
+        self.browsed_at = None  # time of the latest swipe
         self.pending = None     # the piece picked and being loaded (index in choices), None otherwise
         self.start_gesture = StartGesture()
         self.palm = PalmGesture()
         self.fader = VolumeFader()
         self.tracker = None
         self.following = True       # the music follows the tracker's grid (False: tempo frozen, wrist was gone)
-        self.new_tempo = StartGesture(above='head')     # hand raised above the head while playing: a new tempo
+        self.new_tempo = StartGesture(NEW_TEMPO_HOLD, above='head')     # hand above the head while playing: new tempo
         self.changing_tempo = False     # the tempo is frozen because of that gesture, until the new one is steady
         self.wrist_seen = None      # last time the conducting wrist was inside the image
         self.side = None            # the conducting hand while the music follows it; the other hand cannot take over
@@ -180,14 +182,18 @@ class Session:
         self.last_side = frame.side
         palm = self.palm.update(frame) and not self.cross.crossed and not self.fader.engaged
         if self.state in ('playing', 'paused'):
-            # The V hand is the free one; with the tempo frozen nobody conducts, so either hand may swipe
-            step, held = self.swipe.update(frame, exclude=frame.side if self.following else None)
+            # Only the free hand swipes, also with the tempo frozen: the conducting hand (the one the music last
+            # followed) can look like a V for a frame while it moves fast sideways
+            step, held = self.swipe.update(frame, exclude=self.side or frame.side)
             if self.cross.crossed or self.fader.engaged:
                 step, held = 0, False
             if step:
                 current = self.choice if self.browsing is None else self.browsing
                 self.browsing = int(np.clip(current + step, 0, len(self.choices) - 1))
                 self.loader.get(self.choices.iloc[self.browsing])   # start loading it while the conductor decides
+                self.browsed_at = frame.t
+            elif self.browsing is not None and frame.t - self.browsed_at > PICK_TIMEOUT:
+                self.browsing = None                    # left open: keep the current piece
             if held and self.browsing is not None:
                 self.pending = self.browsing if self.browsing != self.choice else None
                 self.browsing = None
@@ -203,7 +209,7 @@ class Session:
                 self.browsing, palm = None, False
         if self.state == 'playing':
             raised = (self.new_tempo.update(frame) and not self.cross.crossed and self.fader.busy_side is None
-                      and not palm and not self.picking)
+                      and not palm and self.swipe.busy_side is None)
             palm = palm and not self.new_tempo.raised   # an open hand raised above the head asks for a new tempo
             if raised:
                 self._change_tempo()
@@ -329,7 +335,7 @@ class Session:
         """The conductor asked for a new tempo: keep the music at its tempo and find the tempo again from scratch
         (a fresh tracker; the meter is not asked again), then follow it once it is steady (_follow)."""
         self.following, self.changing_tempo, self.tracker = False, True, RhythmTracker()
-        self.new_tempo = StartGesture(above='head')
+        self.new_tempo = StartGesture(NEW_TEMPO_HOLD, above='head')
         self.epoch += 1
 
     def _grid(self):
@@ -356,7 +362,7 @@ class Session:
             self.epoch += 1
         elif not self.following and self.tracker.lock.locked:
             self.following, self.side, self.changing_tempo = True, frame.side, False
-        if self.following and self.fader.busy_side is None and not self.picking:  # held while those hands are busy
+        if self.following and self.fader.busy_side is None and self.swipe.busy_side is None:  # held while busy
             self.clock.set_grid(*self._grid())
 
     def message(self, tempo):

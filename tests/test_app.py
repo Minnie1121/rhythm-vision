@@ -254,12 +254,12 @@ def test_hand_above_head_asks_for_a_new_tempo_and_the_music_keeps_playing(monkey
     feed(take)
     session.key('4', t=take[-1].t)
     period, t = session.clock.grid[2], take[-1].t
-    feed(above_head(t, 0.3))                                     # not held long enough yet
+    feed(above_head(t, 0.6))                                     # not held long enough yet (1 s)
     assert session.following
-    feed(above_head(t + 0.3, 0.5))
+    feed(above_head(t + 0.6, 0.5))
     assert session.changing_tempo and not session.following and session.state == 'playing'
     assert session.clock.grid[2] == period and not players[-1].stopped
-    faster = conducting('4/4', 120, 6, t + 0.8)
+    faster = conducting('4/4', 120, 6, t + 1.1)
     feed(faster[:20])                                            # no steady new beat yet: the music keeps 90
     assert abs(session.clock.grid[2] / period - 1) < 0.01
     feed(faster[20:])
@@ -273,7 +273,7 @@ def test_open_palm_above_the_head_is_a_new_tempo_not_a_pause(monkeypatch):
     take = conducting('4/4', 90, 6, 1.0)
     feed(take)
     session.key('4', t=take[-1].t)
-    feed(above_head(take[-1].t, 1.0, palm=True))
+    feed(above_head(take[-1].t, 1.2, palm=True))
     assert session.state == 'playing' and session.changing_tempo
 
 
@@ -341,3 +341,30 @@ def test_piece_picked_while_paused_waits_for_the_pause_to_end(monkeypatch):
     feed(swipe(t + 1.0))
     feed(v_frames(t + 2.0, 1.2))
     assert len(players) == 2 and players[0].stopped and session.clock.held and session.state == 'paused'
+
+
+
+def test_conducting_hand_never_opens_the_picker_even_with_the_tempo_frozen(monkeypatch):
+    """Dec 8, Ruby's Nov 26 sessions: the conducting hand looked like a V on one frame while it moved sideways."""
+    from test_gestures import v_hand
+    session, players, states, feed = make_session(monkeypatch, ('A', 'B', 'C'))
+    feed(raised(0, 1.0))
+    take = [replace(f, side='right') for f in conducting('4/4', 92, 6, 1.0)]
+    feed(take)
+    session.key('4', t=take[-1].t)
+    t = take[-1].t
+    feed([replace(f, side='right') for f in gone(t, 1.5)])         # wrist gone: the tempo is frozen
+    assert not session.following
+    feed([MotionFrame(t=t + 1.5 + s, wrist=None, head=None, shoulder=(0.5, 0.0), side='right',
+                      hands={'right': v_hand(x=0.5 - s)}) for s in np.arange(0, 0.3, 1 / 30)])
+    assert session.browsing is None
+
+
+def test_unused_picker_closes_by_itself_and_the_tempo_gesture_works_while_it_is_open(monkeypatch):
+    session, players, states, feed, t = playing_session(monkeypatch)
+    feed(swipe(t))
+    assert session.browsing == 1
+    feed(above_head(t + 1.0, 1.2))                                  # the picker does not block a new tempo
+    assert session.changing_tempo and session.browsing == 1
+    feed(gone(t + 2.2, 19.0))
+    assert session.browsing is None and len(players) == 1 and session.state == 'playing'

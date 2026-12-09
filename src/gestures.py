@@ -9,7 +9,7 @@ import numpy as np
 from config import (CROSS_HOLD, FADER_HOLD, FADER_MAX, FADER_RELEASE, FADER_SETTLE, FADER_SPAN, FIST_FINGERS,
                     FIST_FOLDED, HAND_ON_WRIST, PALM_BELOW_SHOULDER, PALM_COOLDOWN, PALM_EXTENDED, PALM_FAN, PALM_GAP,
                     PALM_HOLD, PALM_REARM, PALM_STILL, PALM_THUMB, PALM_UPRIGHT, PICK_HOLD, SWIPE_COOLDOWN,
-                    SWIPE_DISTANCE, SWIPE_TIME, SWIPE_V_RECENT, V_SPREAD)
+                    SWIPE_DISTANCE, SWIPE_TIME, SWIPE_V_FRAMES, SWIPE_V_RECENT, V_SPREAD)
 
 # MediaPipe hand landmarks: 0 is the wrist; (PIP joint, fingertip) of the index, middle, ring and little fingers
 HAND_WRIST = 0
@@ -246,7 +246,7 @@ def is_v_sign(hand, extended=PALM_EXTENDED, folded=FIST_FOLDED, spread=V_SPREAD)
 class PieceSwipe:
     """V-sign swipes of the free hand, for picking another piece, and the V held still, to play it.
 
-    A swipe: the hand showed a V within SWIPE_V_RECENT s and its wrist moved at least SWIPE_DISTANCE of the image width
+    A swipe: the hand showed a V on SWIPE_V_FRAMES frames within SWIPE_V_RECENT s and its wrist moved at least SWIPE_DISTANCE of the image width
     sideways within SWIPE_TIME s; to the person's right is +1 (next), to their left -1. The wrist is followed on the
     pose model (MotionFrame.wrists), which keeps a fast hand that the hand model loses to motion blur: mid-swipe the
     fingers cannot be read. After a swipe, movement is ignored for SWIPE_COOLDOWN s and the V must be seen again, so
@@ -257,11 +257,12 @@ class PieceSwipe:
     the V hands are on (their hand-model labels when a frame has no pose wrists, as in tests).
     """
 
-    def __init__(self, distance=SWIPE_DISTANCE, time=SWIPE_TIME, recent=SWIPE_V_RECENT, cooldown=SWIPE_COOLDOWN,
-                 hold=PICK_HOLD, still=PALM_STILL):
+    def __init__(self, distance=SWIPE_DISTANCE, time=SWIPE_TIME, recent=SWIPE_V_RECENT, frames=SWIPE_V_FRAMES,
+                 cooldown=SWIPE_COOLDOWN, hold=PICK_HOLD, still=PALM_STILL):
         self.distance, self.time, self.recent, self.cooldown = distance, time, recent, cooldown
+        self.frames = frames
         self.hold, self.still = hold, still
-        self.seen = {}                  # side -> last time a V was on it (forgotten after a swipe)
+        self.seen = {'left': deque(), 'right': deque()}  # times a V was on each side (forgotten after a swipe)
         self.active = {}                # side -> last time it showed a V or swiped
         self.track = {'left': deque(), 'right': deque()}    # (t, image x of the wrist)
         self.held = {'left': deque(), 'right': deque()}     # (t, V hand's wrist) while the V is still
@@ -301,7 +302,8 @@ class PieceSwipe:
         t, step, held = frame.t, 0, False
         hands = {s: h for s, h in self._v_hands(frame).items() if s != exclude}
         for side in hands:
-            self.seen[side] = self.active[side] = t
+            self.seen.setdefault(side, deque()).append(t)
+            self.active[side] = t
         for side, track in self.track.items():
             x = None if side == exclude else self._wrist_x(frame, side)
             if x is None:
@@ -310,13 +312,16 @@ class PieceSwipe:
             track.append((t, x))
             while track[0][0] < t - self.time:
                 track.popleft()
-            if t < self.quiet_until or t - self.seen.get(side, -np.inf) > self.recent:
+            seen = self.seen.setdefault(side, deque())
+            while seen and seen[0] < t - self.recent:
+                seen.popleft()
+            if t < self.quiet_until or len(seen) < self.frames:
                 continue
             moved = track[0][1] - x         # the camera faces the person: moving to their right lowers the image x
             if abs(moved) >= self.distance:
                 step = 1 if moved > 0 else -1
                 self.quiet_until, self.active[side] = t + self.cooldown, t
-                self.seen.pop(side)
+                seen.clear()
                 self._clear()
                 break
         self.hold_share = 0.0
