@@ -214,14 +214,16 @@ def playback_session(folder, tempo_tolerance=0.1):
     then the user plays the true meter, as the confirmation step allows, and each music beat is compared with the
     click it falls nearest to (clicks shifted by the take's lag, as in track_session).
     """
-    from app import METER_KEYS, Session
+    from app import METER_KEYS, PieceLoader, Session
     from catalog import pick_tracks
     meta, samples = load_session(folder)
     start = samples[0][0]
     frames = [replace(frame, t=frame.t - start) for frame in motion_frames(samples)]
     meter, per_bar = meta['meter'], BEATS_PER_BAR[meta['meter']]
     players = []
-    session = Session(make_player=lambda score, clock: players.append(OfflinePlayer(score, clock, now)) or players[-1])
+    # Pieces load in this process: a background loader (the app's, for live use) would start a process per take
+    session = Session(make_player=lambda score, clock: players.append(OfflinePlayer(score, clock, now)) or players[-1],
+                      loader=PieceLoader(inline=True))
     session.state, session.tracker = 'ready', RhythmTracker()      # recordings have no start gesture
     pick = None
     for frame in frames:

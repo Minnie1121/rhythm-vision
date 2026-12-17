@@ -5,11 +5,6 @@ from collections import deque
 from pathlib import Path
 from time import monotonic_ns
 
-import cv2
-import mediapipe as mp
-from mediapipe.tasks import python
-from mediapipe.tasks.python import vision
-
 from config import (HAND_DUPLICATE, HAND_ON_WRIST, HAND_PICK_MARGIN, HAND_PICK_MIN_MOVE, HAND_PICK_WINDOW, HAND_SEEN,
                     MIN_VISIBILITY)
 from events import MotionFrame
@@ -145,7 +140,11 @@ class MotionFrameBuilder:
 
 
 class HolisticTracker:
+    # MediaPipe and OpenCV are imported here, not at the top, so MotionFrameBuilder also runs without them (the web
+    # version tracks in JavaScript and runs the rest of the app in the browser's Python)
     def __init__(self, model_path=MODEL_PATH):
+        from mediapipe.tasks import python
+        from mediapipe.tasks.python import vision
         options = vision.HolisticLandmarkerOptions(
             base_options=python.BaseOptions(model_asset_path=str(model_path)),
             running_mode=vision.RunningMode.VIDEO,
@@ -154,6 +153,8 @@ class HolisticTracker:
 
     def process(self, frame, timestamp_ms):
         """Return landmarks for a BGR frame; timestamps must strictly increase."""
+        import cv2
+        import mediapipe as mp
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         return self.landmarker.detect_for_video(image, timestamp_ms)
@@ -163,6 +164,7 @@ class HolisticTracker:
 
 
 def main():
+    import cv2
     if not MODEL_PATH.is_file():
         raise FileNotFoundError(f'Download the Holistic Landmarker model to {MODEL_PATH}')
 

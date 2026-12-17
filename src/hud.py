@@ -89,7 +89,7 @@ HINTS = {
     'conducting': ['LEFT OPEN PALM/ENTER KEY = PLAY', 'KEY 2 3 4 6 = PICK METER', 'CROSS ARMS = RESET'],
     'playing': ['OPEN PALM = PAUSE', 'HAND ABOVE HEAD = NEW TEMPO', 'FIST + SLIDE = VOLUME', 'CROSS ARMS = STOP'],
     'paused': ['OPEN PALM = RESUME', 'CROSS ARMS = STOP'],
-    'picking': ['SWIPE V = NEXT / BACK', 'HOLD V STILL = PLAY IT', 'OPEN PALM = KEEP CURRENT', 'CROSS ARMS = STOP'],
+    'picking': ['LEFT \u270c SWIPE = NEXT/BACK', 'HOLD V STILL = PLAY IT', 'OPEN PALM = KEEP CURRENT', 'CROSS ARMS = STOP'],
 }
 
 
@@ -148,9 +148,32 @@ def _font(name, size):
     return ImageFont.truetype(str(path), size) if path.exists() else ImageFont.load_default(size)
 
 
+# The peace-sign emoji, drawn in colour wherever text contains '✌' (the pixel fonts have no emoji): Noto Emoji's
+# image, assets/emoji/README.txt. It is EMOJI_SCALE times the text size tall, centred on the letters
+PEACE_SIGN = '\u270c'
+EMOJI = ROOT / 'assets/emoji/emoji_u270c.png'
+EMOJI_SCALE = 2.0
+
+
+@lru_cache(maxsize=None)
+def _emoji(size):
+    """(BGR pixels, alpha 0-1) of the emoji for text of `size`."""
+    height = max(1, round(EMOJI_SCALE * size))
+    image = cv2.resize(cv2.imread(str(EMOJI), cv2.IMREAD_UNCHANGED), (height, height), interpolation=cv2.INTER_AREA)
+    return image[..., :3], image[..., 3:].astype(np.float32) / 255
+
+
 @lru_cache(maxsize=2048)
 def _mask(text, font, size):
-    """Pixels covered by `text`, from the top of its line box."""
+    """Pixels covered by `text`, from the top of its line box; each '✌' leaves a gap the emoji fills (put_text)."""
+    if PEACE_SIGN in text:
+        parts = []
+        for i, piece in enumerate(text.split(PEACE_SIGN)):
+            if i:
+                parts.append(np.zeros((_mask(' ', font, size).shape[0], _emoji(size)[0].shape[1]), bool))
+            if piece:
+                parts.append(_mask(piece, font, size))
+        return np.hstack(parts)
     face = _font(font, size)
     ascent, descent = face.getmetrics()
     image = Image.new('L', (max(1, int(np.ceil(face.getlength(text)))), ascent + descent))
@@ -173,7 +196,22 @@ def put_text(screen, text, x, y, size, color, font=LABEL, align='left', shadow=N
         offset = max(2, size // 24)
         _paint(screen, mask, x + offset, y + offset, shadow)
     _paint(screen, mask, x, y, color)
+    if PEACE_SIGN in text:
+        pieces = text.split(PEACE_SIGN)
+        for i in range(1, len(pieces)):
+            left = x + text_width(PEACE_SIGN.join(pieces[:i]) + PEACE_SIGN, size, font) - _emoji(size)[0].shape[1]
+            _paint_image(screen, *_emoji(size), left, y + h // 2 - _emoji(size)[0].shape[0] // 2)
     return w
+
+
+def _paint_image(screen, pixels, alpha, x, y):
+    """Blend a BGR image with its alpha onto the screen, top left at (x, y), clipped to the screen."""
+    h, w = alpha.shape[:2]
+    x0, y0, x1, y1 = max(x, 0), max(y, 0), min(x + w, screen.shape[1]), min(y + h, screen.shape[0])
+    if x1 > x0 and y1 > y0:
+        a = alpha[y0 - y:y1 - y, x0 - x:x1 - x]
+        region = screen[y0:y1, x0:x1]
+        region[:] = (a * pixels[y0 - y:y1 - y, x0 - x:x1 - x] + (1 - a) * region).astype(np.uint8)
 
 
 def _paint(screen, mask, x, y, color):
@@ -394,8 +432,8 @@ class Hud:
         if session.browsing is None:
             pixel_box(screen, box, PANEL, LAVENDER, 3)
             put_text(screen, 'NOW PLAYING', x0 + 28, y1 - 34, 8, LAVENDER)
-            put_text(screen, 'V = CHANGE PIECE', x1 - 28, y1 - 34, 8, AXIS, align='right')
-            width = x1 - 28 - text_width('V = CHANGE PIECE', 8) - 16 - (x0 + 140)
+            put_text(screen, 'LEFT HAND \u270c = CHANGE PIECE', x1 - 28, y1 - 34, 8, AXIS, align='right')
+            width = x1 - 28 - text_width('LEFT HAND \u270c = CHANGE PIECE', 8) - 16 - (x0 + 140)
             title = fit_text(f'{session.track.composer}: {session.track.title}', width, 24, NUMBER)
             put_text(screen, title, x0 + 140, y1 - 44, 24, BUTTER, NUMBER)
             return

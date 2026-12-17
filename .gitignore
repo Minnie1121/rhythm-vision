@@ -10,3 +10,6 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+
+# The web version, as built by web/build.py
+/_site/

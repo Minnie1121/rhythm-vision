@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rhythm Vision</title>
+  <meta name="description" content="Conduct with your webcam, and a piano piece in your meter plays at your tempo.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%230b0820'/%3E%3Crect x='2' y='1' width='1' height='5' fill='%23ff8fc7'/%3E%3Crect x='1' y='5' width='2' height='2' fill='%23ff8fc7'/%3E%3Crect x='5' y='1' width='1' height='5' fill='%237cf5c4'/%3E%3Crect x='4' y='5' width='2' height='2' fill='%237cf5c4'/%3E%3Crect x='2' y='1' width='4' height='1' fill='%23ffe66d'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="stage">
+    <canvas id="screen" width="1280" height="720"></canvas>
+    <section id="intro">
+      <h1><span class="pink">RHYTHM</span> <span class="mint">VISION</span></h1>
+      <p class="lead">Welcome to Rhythm Vision - an app where you can conduct with your webcam and play with music in real-time through gestures!</p>
+      <ol>
+        <li>Stand back so the camera sees your head, shoulders and both hands.</li>
+        <li>Raise your conducting hand above your shoulder and hold it still, then conduct.</li>
+      </ol>
+      <p id="status">LOADING...</p>
+      <div id="bar"><div id="fill"></div></div>
+      <button id="start" disabled>PRESS START</button>
+    </section>
+    <video id="camera" playsinline muted></video>
+  </main>
+  <footer>
+    Keys: <b>2 3 4 6</b> pick a meter; <b>Esc</b> start over.
+    <a href="https://github.com/Minnie1121/rhythm-vision">Source on GitHub</a>
+  </footer>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

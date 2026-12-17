@@ -8,9 +8,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
-import httpx
 import pandas as pd
-from huggingface_hub import HfFileSystem, hf_hub_download
 
 
 MUSIC_DIR = Path(__file__).resolve().parents[1] / 'data/music'
@@ -29,6 +27,7 @@ ASAP_CUT_LEAD_IN = 0.5
 
 def download_maestro_midi(dest=MAESTRO_DIR):
     """Download MAESTRO MIDI and metadata from Hugging Face; return (csv_path, midi_root)."""
+    from huggingface_hub import hf_hub_download
     dest = Path(dest)
     csv_path, zip_path = (
         Path(hf_hub_download(MAESTRO_REPO, name, repo_type='dataset',
@@ -47,6 +46,7 @@ def download_maestro_audio(audio_filenames, dest=MAESTRO_DIR / 'audio'):
 
     Only the requested entries are read from the remote zip, so the full archive is never downloaded.
     """
+    from huggingface_hub import HfFileSystem
     dest = Path(dest)
     paths = [dest / name for name in audio_filenames]
     missing = [(name, path) for name, path in zip(audio_filenames, paths) if not path.is_file()]
@@ -65,6 +65,7 @@ def download_maestro_audio(audio_filenames, dest=MAESTRO_DIR / 'audio'):
 # ASAP: hand-annotated beats, downbeats, and meters for 519 MAESTRO performances
 def download_asap(dest=ASAP_DIR):
     """Download ASAP metadata and annotations from GitHub; return (metadata_path, annotations_path)."""
+    import httpx
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     paths = [dest / 'metadata.csv', dest / 'asap_annotations.json']
@@ -129,6 +130,7 @@ SOUNDFONT_PATH = SOUNDFONT_DIR / SOUNDFONT_NAME / 'UprightPianoKW-20220221.sf2'
 
 
 def _download(url, path):
+    import httpx
     partial = path.with_suffix('.part')
     with httpx.stream('GET', url, follow_redirects=True) as r, open(partial, 'wb') as out:
         r.raise_for_status()

@@ -6,7 +6,7 @@ We build in five phases, each closed by a test that must pass before the next st
 
 ## Status
 
-Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Phase 5 is in progress: gestures are built, and the app's new screen (Arcade look, `hud.py`) the hand-above-head tempo change and V-swipe piece picking are built and await a live check. Per-phase progress is under Phase progress below.
+Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Phase 5 is in progress: gestures are built, and the app's new screen (Arcade look, `hud.py`) the hand-above-head tempo change and V-swipe piece picking are built and await a live check. Phase 6 (the web version on GitHub Pages, Dec 17) is in progress: it runs in Chrome on a recorded take and awaits a live check and the first deploy. Per-phase progress is under Phase progress below.
 
 | Area | State | How it was checked |
 | --- | --- | --- |
@@ -237,6 +237,34 @@ Settings were chosen on `ruby-v2_*` and checked on Minnie's new set (held out) a
   makes a fist while conducting (the flat hand grabbed 1 time in 26 recordings once the conducting hand was excluded)
 - [ ] Full benchmark on all recordings; end-to-end latency with a phone slow-motion video; demo set
 - [ ] Gate: all metrics reported; demo runs 10 minutes without a restart
+
+### Phase 6: Web version on GitHub Pages (In progress)
+
+Decided Dec 17 (Ruby): GitHub Pages, everything in the visitor's browser, rather than Hugging Face Spaces with
+tracking on a server (`HOSTING_PLAN.md`), so the network adds no delay to the beat. The desktop app stays as it is.
+
+- [x] Seam: JavaScript tracks the webcam with MediaPipe's JavaScript Holistic Landmarker (same model file) and passes
+  each frame's landmarks in the desktop's `landmarks_dict` form to the desktop Python code (Session, hand picker,
+  HUD), run unchanged by Pyodide. Glue in `web/rv_web.py`; page in `web/index.html`, `web/main.js`, `web/style.css`
+- [x] Music: `WebPlayer` reads the ConductorClock block by block like `player.Renderer` and hands each note to the
+  browser with its time; JavaScript plays it on a sampled grand piano (smplr's Splendid Grand Piano, loaded from its
+  site; the 55 MB SoundFont is too big for a page) with the sustain pedal. Test: the same events, in order, within one
+  sample of the Renderer's, through a tempo change, a jump and a pause (`tests/test_web.py`)
+- [x] Pieces: the 283 playable catalog pieces exported as scores (`web/export_scores.py`, 20 MB in `web/scores/`)
+  with the catalog (`web/catalog.csv`)
+- [x] Desktop unaffected: only imports moved (MediaPipe and OpenCV in `tracker.py`, httpx and huggingface_hub in
+  `music_data.py`) so the browser does not need them. 158 tests pass; a replayed take prints the same output as before
+- [x] Same behaviour: the 3 saved Nov 26 sessions replay identically in desktop Python and in Pyodide (states and
+  times, and all 24,564 music events). Python costs about 3 ms per frame in the browser
+- [x] Chrome with a recorded take as the camera (ruby-v2 6/8 at 120 BPM): meter 6/8 found, the music plays. Tracking
+  35 ms per frame in headless Chrome (about 23 fps)
+- [x] Deploy: `web/build.py` puts the site together in `_site/`; `.github/workflows/pages.yml` publishes it on every
+  push to main
+- [ ] First deploy: push, then Settings > Pages > Source: GitHub Actions
+- [ ] Live check in Chrome on a laptop: frame rate, whether the music feels on the beat, the gestures
+- [ ] Safari and Firefox
+- [ ] Remove the temporary session recorder (S key in `web/main.js`, web version only) once the V-sign and
+  music-stopping problems are found (Ruby, Dec 17)
 
 ## Testing
 

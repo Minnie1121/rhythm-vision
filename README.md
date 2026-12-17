@@ -39,6 +39,17 @@ rhythm-vision/
 └── .gitignore
 ```
 
+## Web version
+
+The app also runs in the browser, with nothing to install: the camera image stays on the visitor's computer. It is
+the same Python code as the desktop app (run by Pyodide), with MediaPipe's JavaScript tracker and a sampled piano;
+see `web/rv_web.py`. Every push to main publishes it to GitHub Pages (`.github/workflows/pages.yml`).
+
+```bash
+python web/build.py --serve       # try it at http://localhost:8000 before pushing
+python web/export_scores.py       # only after changing the catalog or player.score_from_midi
+```
+
 ## Getting started
 
 Create and activate a virtual environment from the repository root:

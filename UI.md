@@ -38,11 +38,12 @@ Third round (Ruby, Dec 3):
   butter square glides along the traced path from beat to beat.
 
 Picking another piece (Ruby, Dec 3):
-- The now-playing strip says "V = CHANGE PIECE" on its right.
+- The now-playing strip says "LEFT HAND ✌ = CHANGE PIECE" on its right (Dec 17, Ruby: the conducting hand's V is
+  ignored, so the hint names the other hand; ✌ is Noto Emoji's image in colour, the fonts have no emoji).
 - While picking, the strip turns pink and shows "PICK n/N", the shown piece with "(PLAYING)" if it is the current
   one, and arrows that dim at either end of the line. A mint bar fills along the strip's bottom while the V is held
   still.
-- The hint chips switch to "SWIPE V = NEXT / BACK", "HOLD V STILL = PLAY IT", "OPEN PALM = KEEP CURRENT" and
+- The hint chips switch to "LEFT ✌ SWIPE = NEXT/BACK" (the chip has no room for "HAND" next to the volume bar), "HOLD V STILL = PLAY IT", "OPEN PALM = KEEP CURRENT" and
   "CROSS ARMS = STOP". The status line reads "PICK A PIECE: SWIPE V", then "LOADING YOUR PIECE..." until the new
   piece starts.
 
