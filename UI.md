@@ -27,7 +27,8 @@ speaker icon, 0-100 below it), its outline turning pink while the fist holds it.
 
 Third round (Ruby, Dec 3):
 - While picking a track, the "HEARD x/x" line is gone (the meter panel and pattern card already show it), and the
-  first hint reads "LEFT OPEN PALM/ENTER KEY = PLAY". Either hand's palm still works; the text names the free hand.
+  first hint reads "OPEN PALM/ENTER KEY = PLAY" (it read "LEFT OPEN PALM" until Dec 17, when Ruby dropped
+  "LEFT": either hand's palm works).
 - The meter bars freeze once the music starts, at the tracker's scores at that moment. They stay frozen while the
   conductor changes tempo, since the meter is not asked again.
 - While playing, a fourth hint, "HAND ABOVE HEAD = NEW TEMPO", and the status "CONDUCT THE NEW TEMPO" until the
