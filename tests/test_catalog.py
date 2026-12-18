@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 import pytest
 
 from catalog import build_catalog, catalog_row, pick_tracks
@@ -42,3 +43,31 @@ def test_picker_matches_meter_and_closest_tempo_once_per_piece():
     picks = pick_tracks(catalog, '3/4', 90, n=10)
     assert list(picks.title) == ['A', 'C', 'B']
     assert picks.bpm.iloc[0] == pytest.approx(91)
+
+
+def test_picker_keeps_to_the_genre_and_a_catalog_without_genres_is_all_one():
+    rows = [{'composer': 'C', 'title': f'{genre} {i}', 'midi_filename': f'{genre}{i}.mid', 'meter': '4/4',
+             'bpm': 90.0 + i, 'steady': 1.0, 'genre': genre} for genre in ('classical', 'pop', 'drums') for i in range(2)]
+    catalog = pd.DataFrame(rows)
+    assert set(pick_tracks(catalog, '4/4', 90, genre='pop').genre) == {'pop'}
+    assert set(pick_tracks(catalog, '4/4', 90).genre) == {'classical'}     # classical unless asked
+    assert pick_tracks(catalog, '3/4', 90, genre='drums').empty
+    assert len(pick_tracks(catalog.drop(columns='genre'), '4/4', 90, genre='pop')) == 5
+
+
+def test_a_pop_song_in_two_meters_finds_the_segment_of_its_meter():
+    from catalog import track_segment
+    segments = [{'midi_filename': '001/001.mid', 'beats': [0.0, 0.5], 'downbeats': [0.0], 'time_signatures': {0.0: m}}
+                for m in ('4/4', '2/4')]
+    track = pd.Series({'midi_filename': '001/001.mid', 'start': 0.0, 'meter': '2/4', 'genre': 'pop'})
+    assert track_segment(track, segments) is segments[1]
+
+
+def test_groove_grid_follows_the_click_from_zero():
+    from music_data import groove_grid
+    beats, downbeats = groove_grid(120, '4/4', 4.0)
+    assert np.allclose(beats, np.arange(9) * 0.5) and np.allclose(downbeats, [0.0, 2.0, 4.0])
+    beats, downbeats = groove_grid(60, '6/8', 6.0)              # dotted quarters, 2 per bar, as ASAP marks 6/8
+    assert np.allclose(beats, [0, 1.5, 3, 4.5, 6]) and np.allclose(downbeats, [0, 3, 6])
+    _, downbeats = groove_grid(120, '2/4', 4.0)
+    assert np.allclose(downbeats, [0, 1, 2, 3, 4])

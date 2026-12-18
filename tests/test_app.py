@@ -368,3 +368,87 @@ def test_unused_picker_closes_by_itself_and_the_tempo_gesture_works_while_it_is_
     assert session.changing_tempo and session.browsing == 1
     feed(gone(t + 2.2, 19.0))
     assert session.browsing is None and len(players) == 1 and session.state == 'playing'
+
+
+def genre_session(monkeypatch):
+    """A session whose catalog has classical and pop pieces in 4/4 and drums only in 3/4."""
+    session, players, states, feed = make_session(monkeypatch)
+    rows = [('classical', 'A', '4/4'), ('classical', 'B', '4/4'), ('pop', 'P', '4/4'), ('drums', 'D', '3/4')]
+    session.catalog = pd.DataFrame([{'composer': 'C', 'title': title, 'midi_filename': f'{title}.mid', 'start': 0.0,
+                                     'end': 9.0, 'meter': meter, 'bpm': 92.0, 'steady': 0.9, 'bars': 4,
+                                     'duration': 9.0, 'genre': genre} for genre, title, meter in rows])
+    return session, players, states, feed
+
+
+def test_genre_keys_choose_the_genre_of_the_next_piece(monkeypatch):
+    session, players, states, feed = genre_session(monkeypatch)
+    assert session.genre == 'classical'
+    session.key('p', t=0.0)
+    assert session.genre == 'pop'
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    assert session.state == 'playing' and session.track.title == 'P'
+    session.key('esc')
+    assert session.genre == 'pop'                               # kept for the next piece
+
+
+def test_a_genre_without_a_piece_in_the_meter_keeps_conducting_and_says_so(monkeypatch):
+    session, players, states, feed = genre_session(monkeypatch)
+    session.key('d', t=0.0)
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    assert session.state == 'conducting' and not players
+    assert 'No drums piece in 4/4' in session.notice_text
+    assert any('No drums piece' in line for line in session.message(None))
+
+
+def test_changing_genre_while_playing_switches_the_piece_from_a_downbeat(monkeypatch):
+    session, players, states, feed = genre_session(monkeypatch)
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    t = take[-1].t
+    assert session.track.title == 'A'
+    session.key('d', t=t)                                       # no drums in 4/4: nothing changes
+    assert session.genre == 'classical' and session.pending is None and session.track.title == 'A'
+    session.key('p', t=t)
+    assert session.genre == 'pop' and session.pending == 0
+    feed(gone(t, 0.1))                                          # loaded: it takes over, the old piece plays on a while
+    assert session.track.title == 'P' and len(players) == 2 and session.old_player is players[0]
+    assert session.clock.offset == int(session.clock.offset)    # beat 0 on a grid beat
+    feed(gone(t + 0.1, 4.0))
+    assert players[0].stopped and session.state == 'playing'
+
+
+def test_genre_can_change_before_the_music_and_after_it(monkeypatch):
+    session, players, states, feed = genre_session(monkeypatch)
+    session.key('p', t=0.0)                                     # idle
+    assert session.state == 'idle' and session.genre == 'pop'
+    feed(raised(0, 1.0))
+    session.key('c', t=1.0)                                     # ready
+    assert session.state == 'ready' and session.genre == 'classical'
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take[:60])
+    session.key('p', t=take[59].t)                              # conducting
+    assert session.state == 'conducting' and session.genre == 'pop'
+    feed(take[60:])
+    session.key('4', t=take[-1].t)
+    assert session.track.title == 'P'
+    session.key('esc')                                          # after: back in idle
+    session.key('c', t=take[-1].t)
+    assert session.state == 'idle' and session.genre == 'classical'
+    feed(raised(take[-1].t, 1.0))                               # and the next piece is classical
+    take = conducting('4/4', 92, 6, take[-1].t + 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    assert session.track.title == 'A'
+    players[-1].renderer.finished = True                        # the piece ends by itself: idle, genre still set
+    feed(gone(take[-1].t, 0.1))
+    assert session.state == 'idle'
+    session.key('d', t=take[-1].t + 0.1)
+    assert session.genre == 'drums' and 'Genre: drums' in session.message(None)[-1]

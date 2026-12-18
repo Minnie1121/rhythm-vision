@@ -83,6 +83,7 @@ PATTERN_BEATS = {           # the beat dots, in order, on the strokes above
 }
 
 STATUS = {'idle': 'RAISE HAND + HOLD STILL', 'ready': 'START CONDUCTING', 'paused': 'PAUSED'}
+GENRE_HINT = 'KEYS: C CLASSICAL  P POP  D DRUMS'   # the genre keys, named, under the status line in every state
 HINTS = {
     'idle': ['RAISE HAND = START', 'CROSS ARMS = RESET'],
     'ready': ['CONDUCT TO BEGIN', 'CROSS ARMS = RESET'],
@@ -163,6 +164,27 @@ def _emoji(size):
     return image[..., :3], image[..., 3:].astype(np.float32) / 255
 
 
+# The pixel fonts have Latin letters only; Chinese and Japanese characters (POP909's song titles and artists) are drawn
+# with the first of these system fonts found, on the pixel font's baseline. Without one they show as boxes
+CJK_FONTS = ('/System/Library/Fonts/Hiragino Sans GB.ttc', '/System/Library/Fonts/STHeiti Medium.ttc',
+             'C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/simhei.ttf',
+             '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')
+
+
+def _is_cjk(ch):
+    return ord(ch) >= 0x2E80
+
+
+@lru_cache(maxsize=None)
+def _cjk_font(size):
+    for path in CJK_FONTS:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return None
+
+
 @lru_cache(maxsize=2048)
 def _mask(text, font, size):
     """Pixels covered by `text`, from the top of its line box; each '✌' leaves a gap the emoji fills (put_text)."""
@@ -176,10 +198,22 @@ def _mask(text, font, size):
         return np.hstack(parts)
     face = _font(font, size)
     ascent, descent = face.getmetrics()
+    cjk = [_is_cjk(ch) for ch in text]
+    if any(cjk) and not all(cjk) and _cjk_font(size) is not None:
+        runs, start = [], 0         # runs of CJK and other characters, each drawn with its own font
+        for i in range(1, len(text) + 1):
+            if i == len(text) or _is_cjk(text[i]) != _is_cjk(text[start]):
+                runs.append(_mask(text[start:i], font, size))
+                start = i
+        return np.hstack(runs)
+    if text and all(cjk) and _cjk_font(size) is not None:
+        face, top = _cjk_font(size), ascent - _cjk_font(size).getmetrics()[0]   # on the pixel font's baseline
+    else:
+        top = 0
     image = Image.new('L', (max(1, int(np.ceil(face.getlength(text)))), ascent + descent))
     draw = ImageDraw.Draw(image)
     draw.fontmode = '1'         # no smoothing: crisp pixels
-    draw.text((0, 0), text, fill=255, font=face)
+    draw.text((0, top), text, fill=255, font=face)
     return np.array(image) > 127
 
 
@@ -407,8 +441,16 @@ class Hud:
                       'CONDUCT THE NEW TEMPO' if session.changing_tempo else 'TEMPO HELD: CONDUCT STEADY')
         else:
             status = STATUS[state]
+        notice = getattr(session, 'notice_text', None)
+        if notice:                  # a genre change or a genre without a piece in this meter
+            status = notice.upper()
+        elif state in ('idle', 'ready', 'conducting') and status:
+            status = f'{status}  [{getattr(session, "genre", "classical").upper()}]'
+        elif state in ('idle', 'ready', 'conducting'):
+            status = f'GENRE: {getattr(session, "genre", "classical").upper()}'
         if status:
             put_text(screen, '> ' + status, SIDE - 4, 56, 8, MINT)
+        put_text(screen, GENRE_HINT, SIDE + 12, 74, 8, AXIS)
         self._draw_pattern(screen, session, tempo)
         if session.player is not None:
             self._draw_volume(screen, session.player.volume, session.fader.engaged)
@@ -431,9 +473,10 @@ class Hud:
         box = (x0 + 16, y1 - 46, x1 - 16, y1 - 14)
         if session.browsing is None:
             pixel_box(screen, box, PANEL, LAVENDER, 3)
-            put_text(screen, 'NOW PLAYING', x0 + 28, y1 - 34, 8, LAVENDER)
-            put_text(screen, 'LEFT HAND \u270c = CHANGE PIECE', x1 - 28, y1 - 34, 8, AXIS, align='right')
-            width = x1 - 28 - text_width('LEFT HAND \u270c = CHANGE PIECE', 8) - 16 - (x0 + 140)
+            put_text(screen, getattr(session, 'genre', 'now playing').upper(), x0 + 28, y1 - 34, 8, LAVENDER)
+            hint = 'LEFT HAND \u270c = CHANGE PIECE'
+            put_text(screen, hint, x1 - 28, y1 - 34, 8, AXIS, align='right')
+            width = x1 - 28 - text_width(hint, 8) - 16 - (x0 + 140)
             title = fit_text(f'{session.track.composer}: {session.track.title}', width, 24, NUMBER)
             put_text(screen, title, x0 + 140, y1 - 44, 24, BUTTER, NUMBER)
             return

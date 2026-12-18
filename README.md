@@ -39,6 +39,18 @@ rhythm-vision/
 └── .gitignore
 ```
 
+## Music genres (extended-version branch)
+
+Press **c**, **p** or **d** in the desktop app (or start it with `--genre`) to pick the genre of the music:
+
+| Key | Genre | Source | Sound |
+| --- | --- | --- | --- |
+| c | classical | MAESTRO piano performances, beats from ASAP | FreePats Upright Piano KW |
+| p | pop | POP909 piano arrangements (MIT licence file, CC BY 4.0 in its README) | GeneralUser GS (General MIDI) |
+| d | drums | Groove MIDI Dataset grooves (Magenta, CC BY 4.0), looped | GeneralUser GS drum kit |
+
+`python src/music_data.py` downloads everything; the app downloads what is missing on its first run.
+
 ## Web version
 
 The app also runs in the browser, with nothing to install: the camera image stays on the visitor's computer. It is

@@ -1,4 +1,4 @@
-"""Rhythm Vision: conduct, and a piano piece in your meter plays at your tempo.
+"""Rhythm Vision: conduct, and a piece in your meter plays at your tempo.
 
 States: Idle -> Ready -> Conducting -> Playing <-> Paused -> Idle.
 - Idle: raise the conducting hand above the shoulder and hold it still (START_HOLD s) to get Ready.
@@ -20,6 +20,10 @@ States: Idle -> Ready -> Conducting -> Playing <-> Paused -> Idle.
   swipe the current one is kept. The conducting hand never swipes.
 - Paused: an open palm carries on.
 Esc, or the forearms crossed in an X and held, goes back to Idle from any state; q quits.
+Genre, any time: c classical (MAESTRO piano), p pop (POP909 piano arrangements), d drums (a Groove MIDI groove as a
+backing track). The next piece comes from that genre; while playing or paused, the closest piece of the new genre in
+the same meter takes over from a downbeat, at the same tempo and volume (as a picked piece does). A genre without a
+piece in the meter leaves the music as it is and says so.
 
 Examples:
     python src/app.py                                     # webcam
@@ -27,6 +31,7 @@ Examples:
     python src/app.py --replay data/gestures/<take> --auto-confirm --volume 0 --no-window   # headless check
     python src/app.py --save ruby                         # save the screen video and landmarks to data/sessions/
     python src/app.py --replay data/sessions/<name>       # play a saved session back, keys included
+    python src/app.py --genre drums                       # start with a drum groove instead of a piano piece
 """
 
 import argparse
@@ -37,12 +42,14 @@ from time import monotonic, sleep
 
 import numpy as np
 
-from catalog import load_catalog, pick_tracks
+from catalog import GENRES, load_catalogs, pick_tracks
 from config import BEATS_PER_BAR, NEW_TEMPO_HOLD, PICK_TIMEOUT, PLAYER_LEAD_BEATS, START_HOLD, START_STILL, WRIST_GONE
 from gestures import CrossedArms, PalmGesture, PieceSwipe, VolumeFader
 from rhythm import RhythmTracker
 
 METER_KEYS = {'2': '2/4', '3': '3/4', '4': '4/4', '6': '6/8'}
+GENRE_KEYS = {'c': 'classical', 'p': 'pop', 'd': 'drums'}
+NOTICE_SECONDS = 3.0    # how long a notice (e.g. no piece of a genre in this meter) stays on the screen
 SAVE_FPS = 30   # frame rate of a saved screen video (--save)
 
 
@@ -77,8 +84,12 @@ class StartGesture:
 def _warm_up():
     """Run in the loader's process when it starts: the imports and the beat data every piece needs (about 30 s)."""
     import pretty_midi  # noqa: F401
-    from catalog import asap_segments
-    asap_segments()
+    from catalog import genre_segments
+    for genre in GENRES:
+        try:
+            genre_segments(genre)
+        except Exception:   # a genre that could not be downloaded is not in the catalog either
+            pass
 
 
 class PieceLoader:
@@ -128,15 +139,21 @@ class Session:
     `latency` and `renderer.finished`; tests pass a fake one.
     """
 
-    def __init__(self, catalog=None, make_player=default_player, loader=None):
+    def __init__(self, catalog=None, make_player=default_player, loader=None, genre='classical'):
         if catalog is None:
             import pretty_midi  # noqa: F401  (fail at start, not when the music should begin)
-            from catalog import asap_segments
+            from catalog import genre_segments
+            from music_data import download_gm_soundfont
             from player import import_fluidsynth
             import_fluidsynth()
-            catalog = load_catalog()
-            asap_segments()     # read now, so starting a track does not stall the camera loop
+            catalog = load_catalogs()
+            for name in catalog.genre.unique():
+                genre_segments(name)    # read now, so starting a track does not stall the camera loop
+            if set(catalog.genre) - {'classical'}:
+                download_gm_soundfont()
         self.catalog = catalog
+        self.genre = genre      # kept across states: the genre of the next piece
+        self.notice, self.notice_until, self.now = None, 0.0, None
         self.make_player = make_player
         self.loader = loader or PieceLoader()
         self.player = self.track = None
@@ -170,6 +187,7 @@ class Session:
     def update(self, frame):
         """Feed one frame; return the TempoState (or None). `beats` holds the beats the tracker accepted on it."""
         self.beats = []
+        self.now = frame.t
         if self.cross.update(frame):
             self._idle()
             return None
@@ -257,13 +275,53 @@ class Session:
         return None
 
     def key(self, key, t=None):
-        """Handle a key: 'enter', 'esc' or a meter digit."""
-        if key == 'esc':
+        """Handle a key: 'enter', 'esc', a meter digit or a genre letter."""
+        if key in GENRE_KEYS:
+            self.set_genre(GENRE_KEYS[key], t)
+        elif key == 'esc':
             self._idle()
         elif self.state == 'conducting' and key == 'enter' and self.tracker.meter_name:
             self._play(self.tracker.meter_name, t)
         elif self.state == 'conducting' and key in METER_KEYS and self.tracker.pll.period:
             self._play(METER_KEYS[key], t)
+
+    @property
+    def genres(self):
+        """The genres the catalog has."""
+        return tuple(g for g in GENRES if g in set(self.catalog.genre)) if 'genre' in self.catalog else ('classical',)
+
+    def _say(self, text, t=None):
+        t = self.now if t is None else t
+        self.notice, self.notice_until = text, (t or 0.0) + NOTICE_SECONDS
+
+    @property
+    def notice_text(self):
+        """The latest notice while it is on the screen, else None."""
+        return self.notice if self.notice and self.now is not None and self.now < self.notice_until else None
+
+    def _choices(self, meter, bpm, genre):
+        return pick_tracks(self.catalog, meter, bpm, n=len(self.catalog), genre=genre)
+
+    def set_genre(self, genre, t=None):
+        """Make `genre` the genre of the next piece. While playing or paused, the closest piece of it in the meter
+        (at the music's tempo) is loaded and takes over from a downbeat, as a picked piece does."""
+        if genre not in self.genres:
+            self._say(f'No {genre} music here', t)
+            return
+        if self.state not in ('playing', 'paused'):
+            self.genre = genre
+            self._say(f'Genre: {genre}', t)
+            return
+        if genre == self.genre:
+            return
+        choices = self._choices(self.meter, 60 / self.clock.grid[2], genre)
+        if choices.empty:
+            self._say(f'No {genre} piece in {self.meter}', t)
+            return
+        self.genre, self.choices, self.choice = genre, choices, 0
+        self.browsing, self.pending = None, 0     # the current piece plays on until the new one is loaded
+        self.loader.get(choices.iloc[0])
+        self._say(f'Genre: {genre}', t)
 
     @property
     def can_confirm(self):
@@ -284,7 +342,11 @@ class Session:
 
     def _play(self, meter, t=None):
         from player import ConductorClock
-        self.choices = pick_tracks(self.catalog, meter, self.tracker.pll.bpm, n=len(self.catalog))
+        choices = self._choices(meter, self.tracker.pll.bpm, self.genre)
+        if choices.empty:       # e.g. the genre has nothing in this meter: keep conducting
+            self._say(f'No {self.genre} piece in {meter}', t)
+            return
+        self.choices = choices
         self.choice, self.browsing, self.meter = 0, None, meter
         clock = ConductorClock()
         clock.set_grid(*self._grid())
@@ -366,29 +428,31 @@ class Session:
             self.clock.set_grid(*self._grid())
 
     def message(self, tempo):
+        genre = f'Genre: {self.genre} (c classical, p pop, d drums)'
+        notice = [self.notice_text] if self.notice_text else []
         if self.state == 'idle':
             return ['Raise your conducting hand above your shoulder and hold it still to start',
-                    'Cross your forearms (or Esc) any time to start over']
+                    'Cross your forearms (or Esc) any time to start over', genre] + notice
         if self.state == 'ready':
-            return ['Ready: start conducting']
+            return ['Ready: start conducting', genre] + notice
         if self.state == 'conducting':
             if tempo is None:
-                return ['Conducting: keep going...']
+                return ['Conducting: keep going...', genre] + notice
             meter = self.tracker.meter_name or 'meter not found yet'
             lines = [f'Conducting: {meter}, {tempo.bpm:.0f} BPM{" (steady)" if tempo.locked else ""}']
             choice = '2/3/4/6 = play in 2/4, 3/4, 4/4 or 6/8'
             lines.append(f'Open palm or Enter = play in {meter}, {choice}' if self.can_confirm else choice)
-            return lines
+            return lines + [genre] + notice
         title = f'{self.track.composer}: {self.track.title} ({self.meter})'
         if self.state == 'paused':
-            return [f'Paused: {title}', 'Open palm to carry on, cross arms or Esc to stop']
+            return [f'Paused: {title}', 'Open palm to carry on, cross arms or Esc to stop', genre] + notice
         bpm = 60 / self.clock.grid[2]
         frozen = '' if self.following else ' (held: conduct a steady beat to change it)'
         return [f'Playing: {title}', f'{bpm:.0f} BPM{frozen}, recorded at {self.track.bpm:.0f}',
                 'Open palm to pause, cross arms or Esc to stop',
                 'Hand above your head, held still, then conduct: a new tempo',
                 'V sign swiped right or left: another piece; V held still plays it',
-                'Fist, held still: slide it right for louder, left for softer; open it to let go']
+                'Fist, held still: slide it right for louder, left for softer; open it to let go', genre] + notice
 
     def close(self):
         self._idle()
@@ -498,6 +562,8 @@ def main():
     parser.add_argument('--replay', help='a recorded take folder instead of the webcam')
     parser.add_argument('--camera', type=int, default=0)
     parser.add_argument('--volume', type=float, default=1.0)
+    parser.add_argument('--genre', choices=GENRES, default='classical', help='genre of the first piece (keys c, p, d '
+                        'change it while the app runs)')
     parser.add_argument('--auto-confirm', action='store_true', help='press Enter as soon as a meter is found')
     parser.add_argument('--start-now', action='store_true', help='skip the start gesture')
     parser.add_argument('--no-window', action='store_true', help='print state changes instead of showing a window')
@@ -515,7 +581,7 @@ def main():
         player.tape = tape
         return player
 
-    session = Session(make_player=make_player)
+    session = Session(make_player=make_player, genre=args.genre)
     from tracker import MotionFrameBuilder
     builder = MotionFrameBuilder()
     samples, keys = ([], []) if args.save else (None, None)

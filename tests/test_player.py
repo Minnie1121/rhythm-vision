@@ -112,3 +112,32 @@ def test_conductor_clock_lines_up_with_a_new_grid_by_whole_beats():
         p = clock.position(t)
     grid = clock.grid_position(4 - 0.01)
     assert abs((p - grid) - round(p - grid)) < 0.01         # music beats fall on the new grid's beats
+
+
+def test_each_part_gets_its_channel_and_drums_the_drum_channel_with_groove_notes_mapped():
+    from player import DRUM_BANK, DRUM_CHANNEL
+    midi = midi_with([(1.0, 1.4, 60)])
+    bass = pretty_midi.Instrument(33)
+    bass.notes = [pretty_midi.Note(80, 40, 1.0, 1.4)]
+    drums = pretty_midi.Instrument(0, is_drum=True)
+    drums.notes = [pretty_midi.Note(80, 22, 1.0, 1.1), pretty_midi.Note(80, 36, 1.5, 1.6)]
+    midi.instruments += [bass, drums]
+    score = score_from_midi(midi, [1.0, 1.5, 2.0], [1.0], '4/4', soundfont='gm', drum_map={22: 42})
+    assert score.programs == {0: (0, 0), 1: (0, 33), DRUM_CHANNEL: (DRUM_BANK, 0)}
+    on = score.kind == NOTE_ON
+    assert sorted(zip(score.channel[on], score.a[on])) == [(0, 60), (1, 40), (DRUM_CHANNEL, 36), (DRUM_CHANNEL, 42)]
+    # On the piano SoundFont every part plays the piano (it has no other program)
+    assert score_from_midi(midi, [1.0, 1.5, 2.0], [1.0], '4/4').programs[1] == (0, 0)
+
+
+def test_a_groove_loops_by_whole_bars():
+    from player import loop_score
+    # Two and a half bars of 4/4: a note on every beat, the last beat at position 10
+    midi = midi_with([(0.5 * i, 0.5 * i + 0.1, 60 + i) for i in range(11)])
+    score = score_from_midi(midi, [0.5 * i for i in range(11)], [0.0, 2.0, 4.0], '4/4')
+    looped = loop_score(score, 3)
+    on = looped.beat[looped.kind == NOTE_ON]
+    # Copies start every 8 beats (the half bar is cut), the last copy keeps it
+    assert np.allclose(on, list(range(8)) + list(range(8, 16)) + list(range(16, 27)))
+    assert looped.end == 16 + score.end and np.all(np.diff(looped.beat) >= 0)
+    assert loop_score(score, 1) is score

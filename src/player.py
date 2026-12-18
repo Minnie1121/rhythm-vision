@@ -13,19 +13,22 @@ Examples:
 import argparse
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic, sleep
 
 import numpy as np
 
 from config import (BEATS_PER_BAR, PLAYER_BLOCK, PLAYER_CORRECT_BEATS, PLAYER_GAIN, PLAYER_HOST_API,
                     PLAYER_LATENCY, PLAYER_MAX_ERROR, PLAYER_SAMPLE_RATE)
-from music_data import MAESTRO_DIR, SOUNDFONT_PATH, download_fluidsynth, download_soundfont
+from music_data import (GROOVE_DRUM_MAP, GROOVE_LOOP_SECONDS, MAESTRO_DIR, SOUNDFONT_PATH, download_fluidsynth, download_gm_soundfont,
+                        download_soundfont, genre_midi_path)
 
 
 ASAP_BEATS_PER_BAR = {'2/4': 2, '3/4': 3, '4/4': 4, '6/8': 2}
 NOTE_OFF, CONTROL, NOTE_ON = 0, 1, 2     # event kinds, in the order they are sent when they share a beat position
 PEDALS = (64, 66, 67)                    # sustain, sostenuto and soft pedal
+DRUM_CHANNEL = 9                         # MIDI channel 10, the General MIDI drum kit
+DRUM_BANK = 128                          # FluidSynth's bank for drum kits
 
 
 def import_fluidsynth():
@@ -54,6 +57,9 @@ class Score:
     b: np.ndarray         # velocity, or controller value
     end: float            # beat position of the last annotated beat
     title: str = ''
+    channel: np.ndarray = None      # MIDI channel of each event (None: all on channel 0)
+    programs: dict = None           # {channel: (bank, program)} (None: the piano on channel 0)
+    soundfont: str = 'piano'        # 'piano': the upright piano SoundFont; 'gm': the General MIDI one
 
     @property
     def first(self):
@@ -71,12 +77,15 @@ def conductor_beats(beats, meter):
     return np.append(inner, beats[-1])
 
 
-def score_from_midi(midi, beats, downbeats, meter, title=''):
+def score_from_midi(midi, beats, downbeats, meter, title='', soundfont='piano', drum_map=None):
     """A Score from a pretty_midi.PrettyMIDI performance and its annotated beat and downbeat times.
 
     Times between beats are interpolated; before the first and after the last beat the outer beat intervals are
     extended. Notes starting more than one beat before the first or after the last beat belong to another piece in
     the same recording (MAESTRO files can hold a prelude and its fugue) and are left out.
+
+    Each instrument (track) gets its own MIDI channel with its own program, drums the drum channel; `drum_map`
+    renumbers drum notes (Groove MIDI's kit has notes General MIDI lacks).
     """
     times = conductor_beats(beats, meter)
     zero = int(np.argmin(np.abs(times - downbeats[0])))
@@ -89,37 +98,90 @@ def score_from_midi(midi, beats, downbeats, meter, title=''):
         return np.where(t < times[0], before, np.where(t > times[-1], after, inside)) - zero
 
     lo, hi = times[0] - (times[1] - times[0]), times[-1] + (times[-1] - times[-2])
-    rows = []
+    rows, programs = [], {}
+    melodic = (c for c in range(16) if c != DRUM_CHANNEL)
     for instrument in midi.instruments:
+        if instrument.is_drum:
+            ch, bank_program = DRUM_CHANNEL, (DRUM_BANK, 0)
+        else:
+            # The piano SoundFont has only the piano (bank 0, program 0)
+            ch, bank_program = next(melodic, 15), (0, instrument.program if soundfont == 'gm' else 0)
+        programs.setdefault(ch, bank_program)
+        remap = (drum_map or {}) if instrument.is_drum else {}
         for n in instrument.notes:
             if lo <= n.start <= hi:
-                rows += [(n.start, NOTE_ON, n.pitch, n.velocity), (n.end, NOTE_OFF, n.pitch, 0)]
+                pitch = remap.get(n.pitch, n.pitch)
+                rows += [(n.start, NOTE_ON, pitch, n.velocity, ch), (n.end, NOTE_OFF, pitch, 0, ch)]
         pedal = [c for c in instrument.control_changes if c.number in PEDALS]
         for number in PEDALS:   # a pedal already down when the piece starts
             held = [c for c in pedal if c.number == number and c.time < lo]
             if held:
-                rows.append((lo, CONTROL, number, held[-1].value))
-        rows += [(c.time, CONTROL, c.number, c.value) for c in pedal if lo <= c.time <= hi]
-    t, kind, a, b = (np.array(col) for col in zip(*rows))
+                rows.append((lo, CONTROL, number, held[-1].value, ch))
+        rows += [(c.time, CONTROL, c.number, c.value, ch) for c in pedal if lo <= c.time <= hi]
+    t, kind, a, b, channel = (np.array(col) for col in zip(*rows))
     beat = position(t)
     order = np.lexsort((kind, beat))
     return Score(meter=meter, beat=beat[order], kind=kind[order].astype(int), a=a[order].astype(int),
-                 b=b[order].astype(int), end=float(len(times) - 1 - zero), title=title)
+                 b=b[order].astype(int), end=float(len(times) - 1 - zero), title=title,
+                 channel=channel[order].astype(int), programs=programs, soundfont=soundfont)
+
+
+def loop_score(score, copies):
+    """The score played `copies` times in a row, whole bars at a time: each copy starts on a downbeat right after the
+    last whole bar of the one before (a part bar at the end is cut, except in the last copy). Notes still sounding
+    at a seam lose their note-off; for drums that does not matter (a drum hit plays out by itself)."""
+    per_bar = BEATS_PER_BAR[score.meter]
+    length = per_bar * int((score.end + 1e-6) // per_bar)
+    if copies <= 1 or length <= 0:
+        return score
+    parts = []
+    for k in range(copies):
+        keep = np.ones(len(score.beat), bool)
+        if k > 0:
+            keep &= score.beat >= 0         # a pickup only before the first copy
+        if k < copies - 1:
+            keep &= score.beat < length
+        parts.append(np.flatnonzero(keep))
+    index = np.concatenate(parts)
+    beat = np.concatenate([score.beat[i] + k * length for k, i in enumerate(parts)])
+    kind = score.kind[index]
+    order = np.lexsort((kind, beat))
+    channel = None if score.channel is None else score.channel[index][order]
+    return replace(score, beat=beat[order], kind=kind[order], a=score.a[index][order], b=score.b[index][order],
+                   end=(copies - 1) * length + score.end, channel=channel)
+
+
+def track_genre(track):
+    """A catalog row's genre ('classical' for rows without one)."""
+    genre = getattr(track, 'genre', 'classical')
+    return genre if isinstance(genre, str) else 'classical'
 
 
 def load_track(track, midi_root=None):
-    """The Score of a catalog row (see catalog.py)."""
+    """The Score of a catalog row (see catalog.py). Classical pieces play on the upright piano SoundFont, pop and
+    drums on the General MIDI one."""
     import pretty_midi
     from catalog import track_segment
     from music_data import download_maestro_midi
-    if midi_root is None:
-        midi_root = MAESTRO_DIR / 'maestro-v3.0.0'
-        if not midi_root.is_dir():
-            _, midi_root = download_maestro_midi()
+    genre = track_genre(track)
+    if genre == 'classical':
+        if midi_root is None:
+            midi_root = MAESTRO_DIR / 'maestro-v3.0.0'
+            if not midi_root.is_dir():
+                _, midi_root = download_maestro_midi()
+        path = midi_root / track.midi_filename
+    else:
+        path = genre_midi_path(genre, track.midi_filename)
     segment = track_segment(track)
-    midi = pretty_midi.PrettyMIDI(str(midi_root / track.midi_filename))
-    return score_from_midi(midi, segment['beats'], segment['downbeats'], track.meter,
-                           title=f'{track.composer}: {track.title}')
+    midi = pretty_midi.PrettyMIDI(str(path))
+    score = score_from_midi(midi, segment['beats'], segment['downbeats'], track.meter,
+                            title=f'{track.composer}: {track.title}',
+                            soundfont='piano' if genre == 'classical' else 'gm',
+                            drum_map=GROOVE_DRUM_MAP if genre == 'drums' else None)
+    if genre == 'drums':        # a backing groove goes round until it has lasted GROOVE_LOOP_SECONDS
+        beats = GROOVE_LOOP_SECONDS * track.bpm / 60
+        score = loop_score(score, int(np.ceil(beats / max(score.end, 1.0))))
+    return score
 
 
 class FixedClock:
@@ -215,8 +277,14 @@ class Renderer:
         fluidsynth = import_fluidsynth()
         self.score, self.clock, self.sample_rate = score, clock, sample_rate
         self.synth = fluidsynth.Synth(gain=gain, samplerate=float(sample_rate))
-        sfid = self.synth.sfload(str(soundfont or download_soundfont()))
-        self.synth.program_select(0, sfid, 0, 0)
+        if soundfont is None:
+            soundfont = download_gm_soundfont() if score.soundfont == 'gm' else download_soundfont()
+        sfid = self.synth.sfload(str(soundfont))
+        self.channels = sorted(score.programs or {0: (0, 0)})
+        for ch in self.channels:
+            bank, program = (score.programs or {0: (0, 0)})[ch]
+            self.synth.program_select(ch, sfid, bank, program)
+        self.channel = score.channel if score.channel is not None else np.zeros(len(score.beat), int)
         start = score.first if start_beat is None else start_beat
         self.next = int(np.searchsorted(score.beat, start))
         self.p = None
@@ -241,19 +309,21 @@ class Renderer:
             if k > done:
                 chunks.append(self.synth.get_samples(k - done))
                 done = k
+            ch = int(self.channel[i])
             if s.kind[i] == NOTE_ON:
-                self.synth.noteon(0, int(s.a[i]), int(s.b[i]))
+                self.synth.noteon(ch, int(s.a[i]), int(s.b[i]))
             elif s.kind[i] == NOTE_OFF:
-                self.synth.noteoff(0, int(s.a[i]))
+                self.synth.noteoff(ch, int(s.a[i]))
             else:
-                self.synth.cc(0, int(s.a[i]), int(s.b[i]))
+                self.synth.cc(ch, int(s.a[i]), int(s.b[i]))
             target = t0 + (s.beat[i] - p0) / (p1 - p0) * frames / rate if p1 > p0 else t0
             self.log.append((target, t0 + k / rate))
             self.next += 1
         if p1 == p0 and not self.silenced:    # held: let the notes go (the pedal too) so the pause is quiet
-            for number in PEDALS:
-                self.synth.cc(0, number, 0)
-            self.synth.all_notes_off(0)
+            for ch in self.channels:
+                for number in PEDALS:
+                    self.synth.cc(ch, number, 0)
+                self.synth.all_notes_off(ch)
         self.silenced = p1 == p0
         if done < frames:
             chunks.append(self.synth.get_samples(frames - done))
