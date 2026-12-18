@@ -6,7 +6,7 @@ We build in five phases, each closed by a test that must pass before the next st
 
 ## Status
 
-Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Phase 5 is in progress: gestures are built, and the app's new screen (Arcade look, `hud.py`) the hand-above-head tempo change and V-swipe piece picking are built and await a live check. Phase 6 (the web version on GitHub Pages, Dec 17) is in progress: it runs in Chrome on a recorded take and awaits a live check and the first deploy. Phase 7 (genres: classical, pop and drums, on the `extended-version` branch, Dec 17) is in review: built and tested offline, awaiting a live listen. Per-phase progress is under Phase progress below.
+Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Phase 5 is in progress: gestures are built, and the app's new screen (Arcade look, `hud.py`) the hand-above-head tempo change and V-swipe piece picking are built and await a live check. Phase 6 (the web version on GitHub Pages, Dec 17) is in progress: it runs in Chrome on a recorded take and awaits a live check and the first deploy. Phase 7 (genres: classical, pop and drums, on the `extended-version` branch, Dec 17) is in review: built and tested offline, awaiting a live listen. Phase 8 (find a piece by name, on the `extended-version-search` branch, Dec 17) is in review: built and tested offline, awaiting a live try. Per-phase progress is under Phase progress below.
 
 | Area | State | How it was checked |
 | --- | --- | --- |
@@ -296,6 +296,30 @@ d drums. Desktop app only; the web version still has classical only (pressing p 
   Ruby's Nov 26 session headless in each genre: the same states at the same times, 3 pieces played in each
 - [ ] Live: listen to pop and drums through speakers, and conduct a drum groove (does following a drummer feel right?)
 - [ ] Gate: the team is happy with how pop and drums sound and follow; then decide whether to merge into main
+
+### Phase 8: Find a piece, on the `extended-version-search` branch (In review)
+
+Asked Dec 17 (Ruby): let people find the piece they want, as another option next to genres. Ruby chose searching the
+catalog over searching the internet for MIDI files, approved mockups first, and asked for F as the key, the keys
+line kept off the screen's right edge, and no " · " in any text.
+
+- [x] `search.py`: one entry per piece (1,403 in all) with every meter it plays in and the steadiest performance of
+  each; only rows the picker could return (meters we conduct, 40-200 BPM). Every typed word must match a word's start,
+  part of a word, or a close spelling (difflib, 0.75); Chinese names also by pinyin (`pypinyin`), spaced or run
+  together. 1-5 ms a keystroke on the full catalog; the index takes 0.14 s, built when the app starts
+- [x] App: f opens the search over the camera image, the music playing on; every key goes to it while it is open
+  (so q does not quit and c, p, d, digits are typed); up and down move (`cv2.waitKeyEx`, codes for macOS, Windows
+  and Linux), Enter chooses, Esc closes. A piece chosen before the music is held (green CHOSEN strip, its meter's
+  pattern on the card) and plays in its own meter when the conducting is confirmed; a meter key it lacks is refused
+  with a notice; Esc clears it. While playing, pieces in the playing meter are listed first; one of them takes over
+  from a downbeat, one in another meter stops the music and waits to be conducted. A genre key clears a chosen piece
+- [x] Screen: keys line `C CLASSICAL  P POP  D DRUMS  F FIND` (ends inside the volume bar's edge), titles with
+  spaces instead of MAESTRO's underscores everywhere
+- [x] Tests: 176 pass (9 new: grouping, matching, pinyin, names; the box taking every key, a chosen piece in its own
+  meter, Esc order, choosing while playing in the same and another meter, key codes). Screenshots of the built search
+  from the real Session and catalog. Ruby's Nov 26 session replays with output identical to before
+- [ ] Live: try it with the webcam (does typing while conducting work, are the arrow keys right on Ruby's Mac and on
+  Windows)
 
 ## Testing
 

@@ -24,6 +24,11 @@ Genre, any time: c classical (MAESTRO piano), p pop (POP909 piano arrangements),
 backing track). The next piece comes from that genre; while playing or paused, the closest piece of the new genre in
 the same meter takes over from a downbeat, at the same tempo and volume (as a picked piece does). A genre without a
 piece in the meter leaves the music as it is and says so.
+Find a piece, any time: f opens a search over the camera image (the music plays on). Type a composer, artist or title
+(close spellings count; Chinese names also by pinyin); up and down move, Enter chooses, Esc closes; while it is open
+every letter is typed, so q, c, p, d and digits do nothing else. A piece chosen before the music is held: conduct and
+it plays in its own meter at your tempo when you confirm (open palm or Enter); Esc clears it. Chosen while playing, a
+piece in the same meter takes over from a downbeat; one in another meter stops the music, and you conduct its meter.
 
 Examples:
     python src/app.py                                     # webcam
@@ -49,6 +54,8 @@ from rhythm import RhythmTracker
 
 METER_KEYS = {'2': '2/4', '3': '3/4', '4': '4/4', '6': '6/8'}
 GENRE_KEYS = {'c': 'classical', 'p': 'pop', 'd': 'drums'}
+SEARCH_KEY = 'f'
+SEARCH_ROWS = 7         # results shown at once in the search box (more scroll)
 NOTICE_SECONDS = 3.0    # how long a notice (e.g. no piece of a genre in this meter) stays on the screen
 SAVE_FPS = 30   # frame rate of a saved screen video (--save)
 
@@ -127,6 +134,36 @@ class PieceLoader:
             self.pool = None
 
 
+class SearchBox:
+    """The open search: the query typed so far, the pieces matching it and the one highlighted. With `meter` (the
+    music playing), pieces that can play in it come first, so Enter keeps the music going."""
+
+    def __init__(self, index, meter=None):
+        self.index, self.meter = index, meter
+        self.type('')
+
+    def type(self, query):
+        self.query, self.selected, self.top = query, 0, 0
+        results = self.index.search(query)
+        if self.meter is not None:      # a stable sort: the best matches stay first within each group
+            results = sorted(results, key=lambda piece: self.meter not in piece.rows)
+        self.results = results
+
+    def move(self, step):
+        if self.results:
+            self.selected = int(np.clip(self.selected + step, 0, len(self.results) - 1))
+            self.top = min(max(self.top, self.selected - SEARCH_ROWS + 1), self.selected)   # keep it in view
+
+    @property
+    def selected_piece(self):
+        return self.results[self.selected] if self.results else None
+
+    @property
+    def shown(self):
+        """(index, piece) of the results in view."""
+        return list(enumerate(self.results))[self.top:self.top + SEARCH_ROWS]
+
+
 def default_player(score, clock, volume=1.0):
     from player import Player, Renderer
     return Player(Renderer(score, clock), volume=volume)
@@ -152,8 +189,13 @@ class Session:
             if set(catalog.genre) - {'classical'}:
                 download_gm_soundfont()
         self.catalog = catalog
+        self._index = None
+        if loader is None:
+            self.search_index   # built now (0.2 s) in the app, so the first f does not stall the camera loop
         self.genre = genre      # kept across states: the genre of the next piece
         self.notice, self.notice_until, self.now = None, 0.0, None
+        self.search = None      # the open search box (SearchBox), None when closed
+        self.chosen = None      # a piece found by search and waiting to be conducted (search.Piece), else None
         self.make_player = make_player
         self.loader = loader or PieceLoader()
         self.player = self.track = None
@@ -234,7 +276,7 @@ class Session:
         self.beats, tempo = self.tracker.update(frame)
         if self.state == 'ready' and self.tracker.first_beat is not None:
             self.state = 'conducting'
-        if self.state == 'conducting' and palm and self.can_confirm:
+        if self.state == 'conducting' and palm and self.can_confirm and self.search is None:
             self._play(self.tracker.meter_name, frame.t)
         elif self.state in ('playing', 'paused'):
             if palm:
@@ -275,15 +317,86 @@ class Session:
         return None
 
     def key(self, key, t=None):
-        """Handle a key: 'enter', 'esc', a meter digit or a genre letter."""
-        if key in GENRE_KEYS:
+        """Handle a key: 'enter', 'esc', 'up', 'down', 'backspace', a meter digit, a genre letter or f (search).
+        While the search box is open every key goes to it."""
+        if self.search is not None:
+            self._search_key(key, t)
+        elif key == SEARCH_KEY:
+            self.search = SearchBox(self.search_index,
+                                    self.meter if self.state in ('playing', 'paused') else None)
+        elif key == 'esc' and self.chosen is not None and self.state in ('idle', 'ready', 'conducting'):
+            self.chosen = None          # clear the chosen piece first; Esc again starts over
+        elif key in GENRE_KEYS:
             self.set_genre(GENRE_KEYS[key], t)
         elif key == 'esc':
             self._idle()
-        elif self.state == 'conducting' and key == 'enter' and self.tracker.meter_name:
+        elif self.state == 'conducting' and key == 'enter' and self.can_confirm:
             self._play(self.tracker.meter_name, t)
         elif self.state == 'conducting' and key in METER_KEYS and self.tracker.pll.period:
-            self._play(METER_KEYS[key], t)
+            if self.chosen is not None and METER_KEYS[key] not in self.chosen.rows:
+                self._say(f'The chosen piece is in {" or ".join(self.chosen.meters)}', t)
+            else:
+                self._play(METER_KEYS[key], t)
+
+    @property
+    def search_index(self):
+        """The catalog's search index, built on first use (and again if the catalog is replaced)."""
+        from search import SearchIndex
+        if getattr(self, '_index', None) is None or self._index_of is not self.catalog:
+            self._index, self._index_of = SearchIndex(self.catalog), self.catalog
+        return self._index
+
+    def _search_key(self, key, t):
+        box = self.search
+        if key == 'esc':
+            self.search = None
+        elif key == 'up':
+            box.move(-1)
+        elif key == 'down':
+            box.move(1)
+        elif key == 'backspace':
+            box.type(box.query[:-1])
+        elif key == 'enter':
+            piece = box.selected_piece
+            if piece is not None:
+                self.search = None
+                self.choose(piece, t)
+        elif len(key) == 1 and key.isprintable():
+            box.type(box.query + key)
+
+    def choose(self, piece, t=None):
+        """Play `piece` (a search.Piece). Before the music it is held until conducted; while playing or paused, in
+        the same meter it takes over from a downbeat (as a picked piece), in another meter the music stops and the
+        conductor conducts its meter."""
+        if self.state in ('playing', 'paused'):
+            if self.meter in piece.rows:
+                choices = self._choices_with(piece, self.meter, 60 / self.clock.grid[2])
+                self.genre, self.choices, self.choice = piece.genre, choices, 0
+                self.browsing, self.pending = None, 0
+                self.loader.get(choices.iloc[0])
+                self._say(f'Next: {piece.label}', t)
+                return
+            self._idle()
+            self.state, self.tracker = 'ready', RhythmTracker()
+        self.chosen = piece
+        self.genre = piece.genre
+
+    def _choices_with(self, piece, meter, bpm):
+        """The pieces in line with `piece` first (its row for `meter`), then the genre's others closest to `bpm`."""
+        import pandas as pd
+        row = piece.rows[meter]
+        rest = self._choices(meter, bpm, piece.genre)
+        rest = rest[(rest.composer != piece.composer) | (rest.title != piece.title)]
+        first = self.catalog.loc[[row.name]] if row.name in self.catalog.index else row.to_frame().T
+        return pd.concat([first, rest])
+
+    @property
+    def chosen_meter(self):
+        """The meter the chosen piece will play in: the conducted one if the piece has it, else its first."""
+        if self.chosen is None:
+            return None
+        detected = self.tracker.meter_name if self.tracker is not None else None
+        return detected if detected in self.chosen.rows else self.chosen.meters[0]
 
     @property
     def genres(self):
@@ -309,7 +422,7 @@ class Session:
             self._say(f'No {genre} music here', t)
             return
         if self.state not in ('playing', 'paused'):
-            self.genre = genre
+            self.genre, self.chosen = genre, None   # a genre key means "any piece of this genre"
             self._say(f'Genre: {genre}', t)
             return
         if genre == self.genre:
@@ -325,7 +438,10 @@ class Session:
 
     @property
     def can_confirm(self):
-        return self.state == 'conducting' and self.tracker.meter_name is not None and self.tracker.pll.period
+        if self.state != 'conducting':
+            return False
+        meter = self.tracker.meter_name if self.chosen is None else self.chosen_meter
+        return meter is not None and bool(self.tracker.pll.period)
 
     def _downbeat(self, meter):
         """A grid index on a downbeat of `meter`: the tracker's own if it found this meter, else the best-separated
@@ -342,7 +458,12 @@ class Session:
 
     def _play(self, meter, t=None):
         from player import ConductorClock
-        choices = self._choices(meter, self.tracker.pll.bpm, self.genre)
+        if self.chosen is not None:     # the chosen piece, in its own meter, then its genre's others in line
+            meter = meter if meter in self.chosen.rows else self.chosen.meters[0]
+            choices = self._choices_with(self.chosen, meter, self.tracker.pll.bpm)
+            self.genre, self.chosen = self.chosen.genre, None
+        else:
+            choices = self._choices(meter, self.tracker.pll.bpm, self.genre)
         if choices.empty:       # e.g. the genre has nothing in this meter: keep conducting
             self._say(f'No {self.genre} piece in {meter}', t)
             return
@@ -428,8 +549,15 @@ class Session:
             self.clock.set_grid(*self._grid())
 
     def message(self, tempo):
-        genre = f'Genre: {self.genre} (c classical, p pop, d drums)'
+        genre = f'Genre: {self.genre} (c classical, p pop, d drums, f find a piece)'
         notice = [self.notice_text] if self.notice_text else []
+        if self.search is not None:
+            box = self.search
+            shown = [p.label for p in box.results[:3]]
+            notice = [f'Find: "{box.query}", {len(box.results)} pieces' + (f', first: {shown[0]}' if shown else '')]
+        elif self.chosen is not None:
+            then = 'open palm or Enter to play' if self.can_confirm else f'conduct {" or ".join(self.chosen.meters)}'
+            notice = [f'Chosen: {self.chosen.label}; {then}'] + notice
         if self.state == 'idle':
             return ['Raise your conducting hand above your shoulder and hold it still to start',
                     'Cross your forearms (or Esc) any time to start over', genre] + notice
@@ -457,6 +585,27 @@ class Session:
     def close(self):
         self._idle()
         self.loader.close()
+
+
+# cv2.waitKeyEx codes of the arrow keys (macOS, Windows, Linux) and of Backspace / Delete
+ARROW_KEYS = {63232: 'up', 63233: 'down', 2490368: 'up', 2621440: 'down', 65362: 'up', 65364: 'down'}
+
+
+def key_name(code):
+    """The Session's name for a cv2.waitKeyEx code ('' for none or a key it does not use)."""
+    if code < 0:
+        return ''
+    if code in ARROW_KEYS:
+        return ARROW_KEYS[code]
+    if 0xFF00 <= code <= 0xFFFF:    # Linux sends Backspace, Enter and Esc as 0xFF08, 0xFF0D, 0xFF1B
+        code &= 0xFF
+    if code in (13, 10):
+        return 'enter'
+    if code == 27:
+        return 'esc'
+    if code in (8, 127):
+        return 'backspace'
+    return chr(code) if 32 <= code < 127 else ''
 
 
 def replay_frames(folder):
@@ -628,10 +777,9 @@ def main():
                 while written < int((frame.t - t0) * SAVE_FPS) + 1:
                     writer.write(screen)
                     written += 1
-            key = cv2.waitKey(1) & 0xFF
-            if key == ord('q'):
+            name = key_name(cv2.waitKeyEx(1))
+            if name == 'q' and session.search is None:
                 break
-            name = {13: 'enter', 27: 'esc'}.get(key, chr(key) if key < 128 else '')
             if name:
                 session.key(name, frame.t)
                 if keys is not None:

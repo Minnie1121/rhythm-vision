@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from config import BEATS_PER_BAR, FADER_MAX, METERS, ROOT
+from search import display_name
 
 WIDTH, HEIGHT = 1280, 720
 FONTS = ROOT / 'assets/fonts'
@@ -83,14 +84,15 @@ PATTERN_BEATS = {           # the beat dots, in order, on the strokes above
 }
 
 STATUS = {'idle': 'RAISE HAND + HOLD STILL', 'ready': 'START CONDUCTING', 'paused': 'PAUSED'}
-GENRE_HINT = 'KEYS: C CLASSICAL  P POP  D DRUMS'   # the genre keys, named, under the status line in every state
+# The genre and search keys, named, under the status line in every state (it ends inside the volume bar's edge)
+GENRE_HINT = 'C CLASSICAL  P POP  D DRUMS  F FIND'
 HINTS = {
     'idle': ['RAISE HAND = START', 'CROSS ARMS = RESET'],
     'ready': ['CONDUCT TO BEGIN', 'CROSS ARMS = RESET'],
     'conducting': ['LEFT OPEN PALM/ENTER KEY = PLAY', 'KEY 2 3 4 6 = PICK METER', 'CROSS ARMS = RESET'],
     'playing': ['OPEN PALM = PAUSE', 'HAND ABOVE HEAD = NEW TEMPO', 'FIST + SLIDE = VOLUME', 'CROSS ARMS = STOP'],
     'paused': ['OPEN PALM = RESUME', 'CROSS ARMS = STOP'],
-    'picking': ['LEFT \u270c SWIPE = NEXT/BACK', 'HOLD V STILL = PLAY IT', 'OPEN PALM = KEEP CURRENT', 'CROSS ARMS = STOP'],
+    'picking': ['FREE \u270c SWIPE = NEXT/BACK', 'HOLD V STILL = PLAY IT', 'OPEN PALM = KEEP CURRENT', 'CROSS ARMS = STOP'],
 }
 
 
@@ -319,6 +321,8 @@ class Hud:
     def meter(session):
         if session.state in ('playing', 'paused'):
             return session.meter
+        if getattr(session, 'chosen', None) is not None:    # a chosen piece: the pattern of the meter it plays in
+            return session.chosen_meter
         return session.tracker.meter_name if session.tracker is not None else None
 
     def update(self, session, frame, tempo):
@@ -359,6 +363,7 @@ class Hud:
         self._draw_video(screen, rect, image)
         self._draw_trail(screen, rect, trail, session, tempo)
         self._draw_now_playing(screen, rect, session)
+        self._draw_search(screen, rect, session)
         self._draw_side(screen, session, tempo)
         self._draw_tempo(screen, session, tempo)
         self._draw_meter(screen, session)
@@ -442,8 +447,18 @@ class Hud:
         else:
             status = STATUS[state]
         notice = getattr(session, 'notice_text', None)
-        if notice:                  # a genre change or a genre without a piece in this meter
+        chosen = getattr(session, 'chosen', None)
+        if getattr(session, 'search', None) is not None:
+            status = ('MUSIC PLAYS ON WHILE YOU SEARCH' if state in ('playing', 'paused') else
+                      'FIND A PIECE: TYPE ITS NAME')
+        elif notice:                # a genre change or a genre without a piece in this meter
             status = notice.upper()
+        elif chosen is not None and state == 'idle':
+            status = 'CHOSEN: RAISE HAND TO START'
+        elif chosen is not None and getattr(session, 'can_confirm', False):     # conducting does not start it
+            status = 'CHOSEN: OPEN PALM OR ENTER = PLAY'
+        elif chosen is not None and state in ('ready', 'conducting'):
+            status = f'CHOSEN: CONDUCT {" OR ".join(chosen.meters)}'
         elif state in ('idle', 'ready', 'conducting') and status:
             status = f'{status}  [{getattr(session, "genre", "classical").upper()}]'
         elif state in ('idle', 'ready', 'conducting'):
@@ -467,17 +482,27 @@ class Hud:
         """The track along the bottom of the camera box, where a long title has room, with how to change it. While
         picking another piece: the one shown, its place in line, arrows where there are more, a pink border, and a
         bar filling while the V is held still to play it."""
-        if session.track is None:
-            return
         x0, _, x1, y1 = rect
         box = (x0 + 16, y1 - 46, x1 - 16, y1 - 14)
+        chosen = getattr(session, 'chosen', None)
+        if session.track is None and chosen is not None:     # found by search, waiting to be conducted
+            pixel_box(screen, box, PANEL, MINT, 3)
+            put_text(screen, 'CHOSEN', x0 + 28, y1 - 34, 8, MINT)
+            hint = 'F = FIND ANOTHER   ESC = CLEAR'
+            put_text(screen, hint, x1 - 28, y1 - 34, 8, AXIS, align='right')
+            width = x1 - 28 - text_width(hint, 8) - 16 - (x0 + 140)
+            title = fit_text(f'{chosen.label} ({" OR ".join(chosen.meters)})', width, 24, NUMBER)
+            put_text(screen, title, x0 + 140, y1 - 44, 24, BUTTER, NUMBER)
+            return
+        if session.track is None:
+            return
         if session.browsing is None:
             pixel_box(screen, box, PANEL, LAVENDER, 3)
             put_text(screen, getattr(session, 'genre', 'now playing').upper(), x0 + 28, y1 - 34, 8, LAVENDER)
-            hint = 'LEFT HAND \u270c = CHANGE PIECE'
+            hint = 'FREE HAND \u270c = CHANGE PIECE'
             put_text(screen, hint, x1 - 28, y1 - 34, 8, AXIS, align='right')
             width = x1 - 28 - text_width(hint, 8) - 16 - (x0 + 140)
-            title = fit_text(f'{session.track.composer}: {session.track.title}', width, 24, NUMBER)
+            title = fit_text(display_name(f'{session.track.composer}: {session.track.title}'), width, 24, NUMBER)
             put_text(screen, title, x0 + 140, y1 - 44, 24, BUTTER, NUMBER)
             return
         pixel_box(screen, box, PANEL, PINK, 3)
@@ -488,12 +513,64 @@ class Hud:
         put_text(screen, '<', left, y1 - 44, 24, BUTTER if index > 0 else DIM, NUMBER)
         put_text(screen, '>', right, y1 - 44, 24, BUTTER if index < count - 1 else DIM, NUMBER)
         mark = '  (PLAYING)' if index == session.choice else ''
-        title = fit_text(f'{track.composer}: {track.title}', right - left - 40 - text_width(mark, 24, NUMBER), 24,
+        title = fit_text(display_name(f'{track.composer}: {track.title}'), right - left - 40 - text_width(mark, 24, NUMBER), 24,
                          NUMBER) + mark
         put_text(screen, title, (left + right + 10) // 2, y1 - 44, 24, BUTTER, NUMBER, align='center')
         share = session.swipe.hold_share
         if share > 0:
             screen[y1 - 17:y1 - 14, box[0]:box[0] + int(share * (box[2] - box[0]))] = MINT
+
+    def _draw_search(self, screen, rect, session):
+        """The open search box over the camera image: the query with a cursor, the matching pieces (genre, meters and
+        recorded tempo in columns) with the highlighted one framed, and the keys. While music plays, pieces not in
+        its meter are dimmed: choosing one stops the music, to be conducted in its own meter."""
+        box_state = getattr(session, 'search', None)
+        if box_state is None:
+            return
+        x0, y0, x1, y1 = rect
+        box = (x0 + 16, y0 + 16, x1 - 16, y1 - 16)
+        pixel_box(screen, box, PANEL, PINK, 3)
+        put_text(screen, 'FIND A PIECE', box[0] + 16, box[1] + 16, 8, PINK)
+        field = (box[0] + 16, box[1] + 34, box[2] - 16, box[1] + 74)
+        pixel_box(screen, field, (0, 0, 0), LAVENDER, 3)
+        query = fit_text(box_state.query, field[2] - field[0] - 260, 24, NUMBER) if box_state.query else ''
+        w = put_text(screen, query, field[0] + 14, field[1] + 6, 24, BUTTER, NUMBER) if query else 0
+        screen[field[1] + 30:field[1] + 33, field[0] + 16 + w:field[0] + 28 + w] = BUTTER     # the cursor
+        playing = session.state in ('playing', 'paused')
+        shown = box_state.shown
+        dimmed = [playing and session.meter not in piece.rows for _, piece in shown]
+        count = len(box_state.results)
+        note = ('DIM = ANOTHER METER, CONDUCT AGAIN' if any(dimmed) else
+                f'{count} PIECE{"" if count == 1 else "S"}')
+        put_text(screen, note, field[2] - 12, field[1] + 15, 8, AXIS, align='right')
+        cols = {'GENRE': box[2] - 300, 'METER': box[2] - 190, 'BPM': box[2] - 70}
+        y = field[3] + 16
+        put_text(screen, 'PIECE', box[0] + 30, y, 8, LAVENDER)
+        for name, x in cols.items():
+            put_text(screen, name, x, y, 8, LAVENDER)
+        y += 18
+        if not shown:
+            put_text(screen, 'NO PIECE MATCHES: TRY ANOTHER SPELLING', (box[0] + box[2]) // 2, y + 40, 8, AXIS,
+                     align='center')
+        for (i, piece), dim in zip(shown, dimmed):
+            row = (box[0] + 12, y, box[2] - 12, y + 34)
+            selected = i == box_state.selected
+            if selected:
+                pixel_box(screen, row, (0, 0, 0), MINT, 3)
+            color = DIM if dim else (BUTTER if selected else WHITE)
+            put_text(screen, fit_text(piece.label, cols['GENRE'] - box[0] - 50, 24, NUMBER), box[0] + 30, y + 3, 24,
+                     color, NUMBER)
+            put_text(screen, piece.genre.upper(), cols['GENRE'], y + 12, 8, color)
+            put_text(screen, ' '.join(piece.meters), cols['METER'], y + 12, 8, color)
+            put_text(screen, f'{piece.bpm:.0f}', cols['BPM'], y + 12, 8, color)
+            y += 38
+        if box_state.top > 0:
+            put_text(screen, '^', box[2] - 30, field[3] + 30, 8, AXIS)
+        if box_state.top + len(shown) < count:
+            put_text(screen, 'v', box[2] - 30, y - 4, 8, AXIS)
+        keys = ('ENTER = PLAY FROM THE NEXT DOWNBEAT   UP DOWN = MOVE   ESC = CLOSE' if playing else
+                'TYPE TO SEARCH   UP DOWN = MOVE   ENTER = CHOOSE   ESC = CLOSE')
+        put_text(screen, keys, (box[0] + box[2]) // 2, box[3] - 24, 8, AXIS, align='center')
 
     def _draw_pattern(self, screen, session, tempo):
         """The pattern of the meter in use as in reference/conducting_patterns.png: dotted, with its beat dots and

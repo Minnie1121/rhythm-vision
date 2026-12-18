@@ -51,6 +51,13 @@ Press **c**, **p** or **d** in the desktop app (or start it with `--genre`) to p
 
 `python src/music_data.py` downloads everything; the app downloads what is missing on its first run.
 
+## Find a piece (extended-version-search branch)
+
+Press **f** in the desktop app to search every piece by composer, artist or title. Close spellings count ("chopn"),
+and Chinese names can be typed in pinyin ("xia yu" finds 下雨天). Up and down move, Enter chooses, Esc closes. A
+piece chosen before the music plays in its own meter once you conduct and confirm; chosen while music plays, it takes
+over from the next downbeat (or, in another meter, waits for you to conduct it).
+
 ## Web version
 
 The app also runs in the browser, with nothing to install: the camera image stays on the visitor's computer. It is
