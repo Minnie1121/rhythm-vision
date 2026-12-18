@@ -90,7 +90,7 @@ HINTS = {
     'conducting': ['LEFT OPEN PALM/ENTER KEY = PLAY', 'KEY 2 3 4 6 = PICK METER', 'CROSS ARMS = RESET'],
     'playing': ['OPEN PALM = PAUSE', 'HAND ABOVE HEAD = NEW TEMPO', 'FIST + SLIDE = VOLUME', 'CROSS ARMS = STOP'],
     'paused': ['OPEN PALM = RESUME', 'CROSS ARMS = STOP'],
-    'picking': ['LEFT \u270c SWIPE = NEXT/BACK', 'HOLD V STILL = PLAY IT', 'OPEN PALM = KEEP CURRENT', 'CROSS ARMS = STOP'],
+    'picking': ['FREE \u270c SWIPE = NEXT/BACK', 'HOLD V STILL = PLAY IT', 'OPEN PALM = KEEP CURRENT', 'CROSS ARMS = STOP'],
 }
 
 
@@ -474,7 +474,7 @@ class Hud:
         if session.browsing is None:
             pixel_box(screen, box, PANEL, LAVENDER, 3)
             put_text(screen, getattr(session, 'genre', 'now playing').upper(), x0 + 28, y1 - 34, 8, LAVENDER)
-            hint = 'LEFT HAND \u270c = CHANGE PIECE'
+            hint = 'FREE HAND \u270c = CHANGE PIECE'
             put_text(screen, hint, x1 - 28, y1 - 34, 8, AXIS, align='right')
             width = x1 - 28 - text_width(hint, 8) - 16 - (x0 + 140)
             title = fit_text(f'{session.track.composer}: {session.track.title}', width, 24, NUMBER)
