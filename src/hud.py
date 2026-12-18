@@ -87,7 +87,7 @@ GENRE_HINT = 'KEYS: C CLASSICAL  P POP  D DRUMS'   # the genre keys, named, unde
 HINTS = {
     'idle': ['RAISE HAND = START', 'CROSS ARMS = RESET'],
     'ready': ['CONDUCT TO BEGIN', 'CROSS ARMS = RESET'],
-    'conducting': ['LEFT OPEN PALM/ENTER KEY = PLAY', 'KEY 2 3 4 6 = PICK METER', 'CROSS ARMS = RESET'],
+    'conducting': ['OPEN PALM/ENTER KEY = PLAY', 'KEY 2 3 4 6 = PICK METER', 'CROSS ARMS = RESET'],
     'playing': ['OPEN PALM = PAUSE', 'HAND ABOVE HEAD = NEW TEMPO', 'FIST + SLIDE = VOLUME', 'CROSS ARMS = STOP'],
     'paused': ['OPEN PALM = RESUME', 'CROSS ARMS = STOP'],
     'picking': ['FREE \u270c SWIPE = NEXT/BACK', 'HOLD V STILL = PLAY IT', 'OPEN PALM = KEEP CURRENT', 'CROSS ARMS = STOP'],
