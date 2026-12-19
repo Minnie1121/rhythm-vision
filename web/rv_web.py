@@ -38,6 +38,7 @@ LOOKAHEAD = 0.12        # s of music handed to the browser ahead of time (it pla
 SILENCE, STOP = 3, 4    # extra event kinds for the browser: all notes and pedals off (held), and a player stopped
 DRUM = 5                # a hit on the drum kit (a drum-channel note-on); drum note-offs are not sent (hits ring out)
 PINYIN = ROOT / 'web/pinyin.json'
+KEY = (1, 2, 3)         # BGR: the camera area's fill, made transparent for the video (no HUD colour is this)
 
 
 def use_pinyin_table(path=PINYIN):
@@ -154,10 +155,13 @@ class WebPlayer:
 
 
 class WebHud(Hud):
-    """The desktop HUD with the camera area left black (made transparent in `rgba`) for the browser's video."""
+    """The desktop HUD with the camera area filled with KEY (made transparent in `rgba`) for the browser's video.
+    Only that exact colour becomes transparent, so black drawn over the camera (the search box's field and selected
+    row) stays black, as on the desktop."""
 
     def _draw_video(self, screen, rect, image):
-        pass
+        x0, y0, x1, y1 = rect
+        screen[y0:y1, x0:x1] = KEY
 
 
 @dataclass
@@ -212,9 +216,8 @@ class WebApp:
         # OpenCV, not numpy channel by channel: 1 ms against 14 in the browser's Python
         cv2.cvtColor(screen, cv2.COLOR_BGR2RGBA, dst=self.rgba)
         x0, y0, x1, y1 = video_rect(self.camera.shape)
-        alpha = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-        cv2.threshold(alpha, 0, 255, cv2.THRESH_BINARY, dst=alpha)      # the black camera area: transparent
-        self.rgba[y0:y1, x0:x1, 3] = alpha
+        keyed = cv2.inRange(screen[y0:y1, x0:x1], KEY, KEY)     # the camera area not drawn over: transparent
+        self.rgba[y0:y1, x0:x1, 3] = cv2.bitwise_not(keyed)
         return self.rgba
 
     def audio(self, until):

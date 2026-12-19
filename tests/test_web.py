@@ -170,3 +170,15 @@ def test_search_reads_pinyin_from_the_table(tmp_path, monkeypatch):
     rv_web.use_pinyin_table(table)
     assert search.pinyin('晴天') == 'qing tian'
     assert search.pinyin('Chopin') == ''
+
+
+def test_black_drawn_over_the_camera_stays_opaque():
+    """Only the untouched camera area is see-through: the search box's black field and selected row are not."""
+    app = rv_web.WebApp(lambda i: None, lambda i: None, lambda: 0.0)
+    x0, y0, x1, y1 = app.set_camera(1280, 720)
+    empty = json.dumps({'pose': None, 'left_hand': None, 'right_hand': None})
+    app.key('f', 0.0)
+    rgba = app.frame(0.0, empty)[y0:y1, x0:x1]
+    black = (rgba[..., :3] == 0).all(axis=2)
+    assert black.sum() > 10000                              # the field and the selected row
+    assert (rgba[..., 3][black] == 255).all()
