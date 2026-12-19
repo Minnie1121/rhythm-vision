@@ -10,3 +10,5 @@ mir_eval
 pyfluidsynth
 pretty_midi
 pillow
+openpyxl
+pypinyin

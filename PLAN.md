@@ -6,7 +6,7 @@ We build in five phases, each closed by a test that must pass before the next st
 
 ## Status
 
-Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Phase 5 is in progress: gestures are built, and the app's new screen (Arcade look, `hud.py`) the hand-above-head tempo change and V-swipe piece picking are built and await a live check. Phase 6 (the web version on GitHub Pages, Dec 17) is in progress: it runs in Chrome on a recorded take and awaits a live check and the first deploy. Per-phase progress is under Phase progress below.
+Phase 1 is done: 36 tests pass and a live take replayed with 0% of frames missing the wrist. Phase 2 is done: the beat detector passes its synthetic gate, and the recordings gate is partially met by team decision (see Phase 2). Phase 3 is done: synthetic gates pass, and the recordings gate is partially met by team decision, with known problems listed under Phase 3 to revisit. Phase 4 is in progress: catalog, picker, player and app states are built; its gate is not met yet. Phase 5 is in progress: gestures are built, and the app's new screen (Arcade look, `hud.py`) the hand-above-head tempo change and V-swipe piece picking are built and await a live check. Phase 6 (the web version on GitHub Pages, Dec 17) is in progress: it runs in Chrome on a recorded take and awaits a live check and the first deploy. Phase 7 (genres: classical, pop and drums, on the `extended-version` branch, Dec 17) is in review: built and tested offline, awaiting a live listen. Phase 8 (find a piece by name, on the `extended-version-search` branch, Dec 17) is in review: built and tested offline, awaiting a live try. Per-phase progress is under Phase progress below.
 
 | Area | State | How it was checked |
 | --- | --- | --- |
@@ -266,6 +266,61 @@ tracking on a server (`HOSTING_PLAN.md`), so the network adds no delay to the be
 - [ ] Remove the temporary session recorder (S key in `web/main.js`, web version only) once the V-sign and
   music-stopping problems are found (Ruby, Dec 17)
 
+### Phase 7: Genres, on the `extended-version` branch (In review)
+
+Asked Dec 17 (Ruby): add Groove MIDI with a General MIDI SoundFont, and choose the genre with keys: c classical, p pop,
+d drums. Desktop app only; the web version still has classical only (pressing p or d there says so).
+
+- [x] Data (`music_data.py`): POP909 (MIT licence file, CC BY 4.0 in its README; pinned GitHub commit) and the Groove MIDI Dataset (MIDI only,
+  CC BY 4.0) are downloaded into `data/music/pop909/` and `data/music/groove/`. POP909's meters come from its
+  `index.xlsx`: duple songs as 4/4 and also 2/4, triple as 3/4, compound duple as 6/8 (2 beats per bar, as ASAP).
+  Groove's beats are its click grid from 0 s at the listed tempo, which matched its notes on the 6/8 grooves
+  (quarter note = listed BPM); its 4/4 grooves are also offered in 2/4 (Groove has no 2/4), fills and grooves under 4
+  bars left out
+- [x] SoundFont: GeneralUser GS v2.0.3 (31 MB, free to use; `data/soundfonts/`) plays pop and drums; classical keeps
+  the upright piano. Each MIDI track gets its own channel and program, drums the drum channel (bank 128). Groove's
+  Roland notes 22, 26 and 58 (not General MIDI drums) are mapped to the closed hi-hat, open hi-hat and floor tom
+- [x] Catalogs: `catalog_pop.csv` (1,765 rows: 857 songs in 4/4 and in 2/4, 28 in 3/4, 23 in 6/8, 13 of them inside
+  40-200 BPM) and `catalog_drums.csv` (834 rows: 412 grooves in 4/4 and in 2/4, 5 in 3/4, 5 in 6/8), joined with the
+  classical one by `load_catalogs` with a `genre` column; `pick_tracks(..., genre=)` keeps to one genre
+- [x] Drum grooves loop by whole bars until they last 5 minutes at their own tempo (many are 10-60 s)
+- [x] App: c, p, d set the genre (kept after Esc); `--genre` sets the first one. While playing or paused the closest
+  piece of the new genre in the same meter takes over from a downbeat, as a V-picked piece does. A genre with nothing
+  in the meter keeps the music (or keeps conducting) and shows a notice for 3 s
+- [x] Screen: the genre in the status line and on the now-playing strip, the keys named in full (`KEYS: C CLASSICAL  P POP  D DRUMS`) on a line under the status, in every state, and Chinese
+  titles drawn with a system CJK font (Hiragino Sans GB or STHeiti on a Mac, Microsoft YaHei or SimHei on Windows)
+- [x] Tests: 167 pass (9 new: genre keys before, during and after the music, channels and drum map, looping, genre picker, the 2/4 and 4/4 POP909 segment, the
+  Groove grid, genre keys, a genre missing a meter, switching genre while playing). Every genre and meter rendered
+  offline through FluidSynth (20 s each): every event within half a sample (0.01 ms) of its time, as classical; about
+  the same loudness as classical. The app replayed
+  Ruby's Nov 26 session headless in each genre: the same states at the same times, 3 pieces played in each
+- [ ] Live: listen to pop and drums through speakers, and conduct a drum groove (does following a drummer feel right?)
+- [ ] Gate: the team is happy with how pop and drums sound and follow; then decide whether to merge into main
+
+### Phase 8: Find a piece, on the `extended-version-search` branch (In review)
+
+Asked Dec 17 (Ruby): let people find the piece they want, as another option next to genres. Ruby chose searching the
+catalog over searching the internet for MIDI files, approved mockups first, and asked for F as the key, the keys
+line kept off the screen's right edge, and no " · " in any text.
+
+- [x] `search.py`: one entry per piece (1,403 in all) with every meter it plays in and the steadiest performance of
+  each; only rows the picker could return (meters we conduct, 40-200 BPM). Every typed word must match a word's start,
+  part of a word, or a close spelling (difflib, 0.75); Chinese names also by pinyin (`pypinyin`), spaced or run
+  together. 1-5 ms a keystroke on the full catalog; the index takes 0.14 s, built when the app starts
+- [x] App: f opens the search over the camera image, the music playing on; every key goes to it while it is open
+  (so q does not quit and c, p, d, digits are typed); up and down move (`cv2.waitKeyEx`, codes for macOS, Windows
+  and Linux), Enter chooses, Esc closes. A piece chosen before the music is held (green CHOSEN strip, its meter's
+  pattern on the card) and plays in its own meter when the conducting is confirmed; a meter key it lacks is refused
+  with a notice; Esc clears it. While playing, pieces in the playing meter are listed first; one of them takes over
+  from a downbeat, one in another meter stops the music and waits to be conducted. A genre key clears a chosen piece
+- [x] Screen: keys line `C CLASSICAL  P POP  D DRUMS  F FIND` (ends inside the volume bar's edge), titles with
+  spaces instead of MAESTRO's underscores everywhere
+- [x] Tests: 176 pass (9 new: grouping, matching, pinyin, names; the box taking every key, a chosen piece in its own
+  meter, Esc order, choosing while playing in the same and another meter, key codes). Screenshots of the built search
+  from the real Session and catalog. Ruby's Nov 26 session replays with output identical to before
+- [ ] Live: try it with the webcam (does typing while conducting work, are the arrow keys right on Ruby's Mac and on
+  Windows)
+
 ## Testing
 
 We test in four layers, cheapest first, so most bugs are caught before anyone records a session. No public conducting dataset with beat labels exists, so our own recordings are the benchmark.
@@ -313,6 +368,10 @@ These targets are agreed as final. They stay fixed from phase 2 on, so results c
 | Too few recordings for a meaningful benchmark | Weight synthetic tests more; report recording results with their sample size |
 
 ## Open decisions
+
+- [ ] Phase 7 (genres): pop on the GM SoundFont's piano or the upright piano; whether the web version gets pop and
+  drums too (smplr has drum machines, but scores would need exporting per genre); whether 4/4 music should be offered
+  in 2/4 (done now for pop and drums, since neither dataset has 2/4)
 
 - [ ] Time-stretch library for audio mode: on hold
 - [x] SoundFont for FluidSynth: a piano-only SoundFont (Groove MIDI drums would need a second, drum SoundFont). Chosen Nov 2: FreePats "Upright Piano KW" (CC0, 54 MiB SF2), with FluidSynth 2.6.1; both fetched by `download_fluidsynth()` and `download_soundfont()` in `src/music_data.py` into `data/` (not in git)

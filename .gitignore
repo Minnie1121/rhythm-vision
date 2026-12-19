@@ -13,3 +13,6 @@ __pycache__/
 
 # The web version, as built by web/build.py
 /_site/
+
+# Report working materials (brief, appendix, figures); the report itself is on Overleaf
+/report/

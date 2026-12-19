@@ -368,3 +368,174 @@ def test_unused_picker_closes_by_itself_and_the_tempo_gesture_works_while_it_is_
     assert session.changing_tempo and session.browsing == 1
     feed(gone(t + 2.2, 19.0))
     assert session.browsing is None and len(players) == 1 and session.state == 'playing'
+
+
+def genre_session(monkeypatch):
+    """A session whose catalog has classical and pop pieces in 4/4 and drums only in 3/4."""
+    session, players, states, feed = make_session(monkeypatch)
+    rows = [('classical', 'A', '4/4'), ('classical', 'B', '4/4'), ('pop', 'P', '4/4'), ('drums', 'D', '3/4')]
+    session.catalog = pd.DataFrame([{'composer': 'C', 'title': title, 'midi_filename': f'{title}.mid', 'start': 0.0,
+                                     'end': 9.0, 'meter': meter, 'bpm': 92.0, 'steady': 0.9, 'bars': 4,
+                                     'duration': 9.0, 'genre': genre} for genre, title, meter in rows])
+    return session, players, states, feed
+
+
+def test_genre_keys_choose_the_genre_of_the_next_piece(monkeypatch):
+    session, players, states, feed = genre_session(monkeypatch)
+    assert session.genre == 'classical'
+    session.key('p', t=0.0)
+    assert session.genre == 'pop'
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    assert session.state == 'playing' and session.track.title == 'P'
+    session.key('esc')
+    assert session.genre == 'pop'                               # kept for the next piece
+
+
+def test_a_genre_without_a_piece_in_the_meter_keeps_conducting_and_says_so(monkeypatch):
+    session, players, states, feed = genre_session(monkeypatch)
+    session.key('d', t=0.0)
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    assert session.state == 'conducting' and not players
+    assert 'No drums piece in 4/4' in session.notice_text
+    assert any('No drums piece' in line for line in session.message(None))
+
+
+def test_changing_genre_while_playing_switches_the_piece_from_a_downbeat(monkeypatch):
+    session, players, states, feed = genre_session(monkeypatch)
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    t = take[-1].t
+    assert session.track.title == 'A'
+    session.key('d', t=t)                                       # no drums in 4/4: nothing changes
+    assert session.genre == 'classical' and session.pending is None and session.track.title == 'A'
+    session.key('p', t=t)
+    assert session.genre == 'pop' and session.pending == 0
+    feed(gone(t, 0.1))                                          # loaded: it takes over, the old piece plays on a while
+    assert session.track.title == 'P' and len(players) == 2 and session.old_player is players[0]
+    assert session.clock.offset == int(session.clock.offset)    # beat 0 on a grid beat
+    feed(gone(t + 0.1, 4.0))
+    assert players[0].stopped and session.state == 'playing'
+
+
+def test_genre_can_change_before_the_music_and_after_it(monkeypatch):
+    session, players, states, feed = genre_session(monkeypatch)
+    session.key('p', t=0.0)                                     # idle
+    assert session.state == 'idle' and session.genre == 'pop'
+    feed(raised(0, 1.0))
+    session.key('c', t=1.0)                                     # ready
+    assert session.state == 'ready' and session.genre == 'classical'
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take[:60])
+    session.key('p', t=take[59].t)                              # conducting
+    assert session.state == 'conducting' and session.genre == 'pop'
+    feed(take[60:])
+    session.key('4', t=take[-1].t)
+    assert session.track.title == 'P'
+    session.key('esc')                                          # after: back in idle
+    session.key('c', t=take[-1].t)
+    assert session.state == 'idle' and session.genre == 'classical'
+    feed(raised(take[-1].t, 1.0))                               # and the next piece is classical
+    take = conducting('4/4', 92, 6, take[-1].t + 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    assert session.track.title == 'A'
+    players[-1].renderer.finished = True                        # the piece ends by itself: idle, genre still set
+    feed(gone(take[-1].t, 0.1))
+    assert session.state == 'idle'
+    session.key('d', t=take[-1].t + 0.1)
+    assert session.genre == 'drums' and 'Genre: drums' in session.message(None)[-1]
+
+
+def search_session(monkeypatch):
+    """genre_session plus a classical waltz in 3/4."""
+    session, players, states, feed = genre_session(monkeypatch)
+    waltz = {'composer': 'Chopin', 'title': 'Waltz', 'midi_filename': 'W.mid', 'start': 0.0, 'end': 9.0,
+             'meter': '3/4', 'bpm': 92.0, 'steady': 0.9, 'bars': 4, 'duration': 9.0, 'genre': 'classical'}
+    session.catalog = pd.concat([session.catalog, pd.DataFrame([waltz])], ignore_index=True)
+    return session, players, states, feed
+
+
+def type_text(session, text, t=0.0):
+    for ch in text:
+        session.key(ch, t)
+
+
+def test_search_box_takes_every_key_while_open(monkeypatch):
+    session, players, states, feed = search_session(monkeypatch)
+    session.key('f')
+    assert session.search is not None and len(session.search.results) == 5
+    type_text(session, 'cpd4')                      # letters and digits are typed, not genre or meter keys
+    assert session.search.query == 'cpd4' and session.genre == 'classical'
+    for _ in range(4):
+        session.key('backspace')
+    type_text(session, 'walz')                      # a close spelling
+    assert [p.title for p in session.search.results] == ['Waltz']
+    session.key('esc')                              # Esc closes the box, nothing else
+    assert session.search is None and session.state == 'idle'
+
+
+def test_a_chosen_piece_plays_in_its_own_meter_when_confirmed(monkeypatch):
+    session, players, states, feed = search_session(monkeypatch)
+    session.key('f')
+    type_text(session, 'waltz')
+    session.key('enter')
+    assert session.search is None and session.chosen.title == 'Waltz'
+    assert any('Chosen: Chopin: Waltz' in line for line in session.message(None))
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 92, 6, 1.0)            # conducted in 4, but the waltz is in 3/4
+    feed(take)
+    session.key('4', t=take[-1].t)                  # a meter the piece does not have: it says so
+    assert session.state == 'conducting' and 'in 3/4' in session.notice_text
+    session.key('enter', t=take[-1].t)
+    assert session.state == 'playing' and session.meter == '3/4' and session.track.title == 'Waltz'
+    assert session.chosen is None
+
+
+def test_esc_clears_the_chosen_piece_first(monkeypatch):
+    session, players, states, feed = search_session(monkeypatch)
+    feed(raised(0, 1.0))
+    session.key('f')
+    type_text(session, 'waltz')
+    session.key('enter')
+    assert session.state == 'ready' and session.chosen is not None
+    session.key('esc')
+    assert session.chosen is None and session.state == 'ready'
+    session.key('esc')
+    assert session.state == 'idle'
+
+
+def test_choosing_while_playing_same_meter_switches_another_meter_restarts(monkeypatch):
+    session, players, states, feed = search_session(monkeypatch)
+    feed(raised(0, 1.0))
+    take = conducting('4/4', 92, 6, 1.0)
+    feed(take)
+    session.key('4', t=take[-1].t)
+    t = take[-1].t
+    assert session.track.title == 'A'
+    session.key('f', t)
+    assert session.search.results[0].meters == ['4/4']     # pieces in the playing meter come first
+    type_text(session, 'P', t)
+    session.key('enter', t)                                 # the pop song, also in 4/4: from the next downbeat
+    feed(gone(t, 0.1))
+    assert session.track.title == 'P' and session.state == 'playing' and session.genre == 'pop'
+    session.key('f', t)
+    type_text(session, 'waltz', t)
+    session.key('enter', t)                                 # 3/4: the music stops, conduct the waltz
+    assert session.state == 'ready' and session.chosen.title == 'Waltz' and players[-1].stopped
+
+
+def test_key_names_from_opencv_codes():
+    from app import key_name
+    assert key_name(-1) == '' and key_name(ord('f')) == 'f'
+    assert key_name(13) == key_name(0xFF0D) == 'enter' and key_name(27) == 'esc'
+    assert key_name(127) == key_name(8) == key_name(0xFF08) == 'backspace'
+    assert key_name(63232) == key_name(2490368) == key_name(65362) == 'up'
+    assert key_name(63233) == key_name(2621440) == key_name(65364) == 'down'

@@ -1,11 +1,12 @@
 # Rhythm Vision
 
-Conduct in front of your webcam, and a piano piece in your meter plays at your tempo. The app follows your beat
+Conduct in front of your webcam, and a piece in your meter plays at your tempo: classical piano, pop or a drum
+groove. The app follows your beat
 while the music plays: conduct faster and it speeds up, slower and it slows down. Hand gestures pause it, change the
 volume, set a new tempo and pick another piece.
 
 **Try it in the browser:** https://minnie1121.github.io/rhythm-vision/ (nothing to install; the camera image stays
-on your computer).
+on your computer). The website has the classical pieces only; pop and drums are in the desktop app on this branch.
 
 ## Run it on your computer
 
@@ -19,8 +20,7 @@ brew install fluid-synth           # the synthesizer; Linux: apt install libflui
 python src/app.py
 ```
 
-The first run downloads the music (MAESTRO MIDI files and ASAP beat annotations) and a piano SoundFont into
-`data/`. `python src/music_data.py` downloads everything ahead of time.
+The first run downloads the music and SoundFonts it needs into `data/` (see Data below). `python src/music_data.py` downloads everything ahead of time.
 
 ## How to conduct
 
@@ -46,7 +46,33 @@ The screen shows the hints for each step. The conducting patterns drawn on it ar
 | Enter | Play in the meter found |
 | 2, 3, 4, 6 | Play in 2/4, 3/4, 4/4 or 6/8 instead |
 | Esc | Start over |
+| f | Find a piece by name |
+| c, p, d | Classical, pop or drums for the next piece; while music plays, a piece of that genre takes over from a downbeat |
 | q | Quit |
+
+## Music genres
+
+Press **c**, **p** or **d** before, while or after conducting (or start with `python src/app.py --genre pop`). The
+screen shows the keys under the status line.
+
+| Key | Genre | Music | Sound |
+| --- | --- | --- | --- |
+| c | classical | MAESTRO piano performances, beats from ASAP | FreePats Upright Piano KW |
+| p | pop | POP909 piano arrangements of Chinese pop songs | GeneralUser GS (General MIDI) |
+| d | drums | Groove MIDI Dataset grooves, looped to 5 minutes | GeneralUser GS drum kit |
+
+If a genre has no piece in the meter you conducted, the screen says so and nothing changes.
+
+## Find a piece
+
+Press **f** to search every piece by composer, artist or title, before or while the music plays. Close spellings
+count ("chopn" finds Chopin), and Chinese titles can be typed in pinyin, with or without spaces ("xia yu" finds
+下雨天). Up and down move, Enter chooses, Esc closes. While the search box is open, every key is typed into it.
+
+- **Chosen before the music:** raise your hand, conduct the piece's meter, then show an open palm or press Enter.
+  The piece plays in its own meter. Esc clears the choice.
+- **Chosen while the music plays:** pieces in the current meter are listed first, and one of them takes over from
+  the next downbeat. A piece in another meter stops the music and waits for you to conduct its meter.
 
 ## Other ways to run it
 
@@ -88,7 +114,8 @@ rhythm-vision/
 │   ├── tempo.py          # Tempo and beat phase (a phase-locked loop on the beats)
 │   ├── meter.py          # Meter detection (2/4, 3/4, 4/4, 6/8)
 │   ├── gestures.py       # Start, open palm, crossed arms, volume fist, ✌ swipe
-│   ├── catalog.py        # The pieces, with their meters and tempos, and picking one for a meter and tempo
+│   ├── search.py         # Find a piece by name: close spellings and pinyin
+│   ├── catalog.py        # The pieces of each genre, with their meters and tempos, and picking one for a meter and tempo
 │   ├── music_data.py     # Dataset and SoundFont downloads
 │   ├── player.py         # MIDI playback through FluidSynth, following the conductor's beat
 │   ├── hud.py            # The screen
@@ -118,5 +145,9 @@ rhythm-vision/
 - **MAESTRO v3** (Google Magenta): piano performances recorded as MIDI, downloaded from Hugging Face.
 - **ASAP** (Foscarin et al.): beat and downbeat annotations for MAESTRO performances, which give each piece its meter
   and tempo.
-- **FreePats Upright Piano KW**: the piano SoundFont (CC0).
+- **POP909** (Wang et al.): 909 pop songs as piano MIDI with beat annotations (MIT licence file; CC BY 4.0 in its
+  README).
+- **Groove MIDI Dataset** (Google Magenta, CC BY 4.0): drum performances recorded as MIDI.
+- **FreePats Upright Piano KW**: the piano SoundFont for classical (CC0).
+- **GeneralUser GS v2.0.3** (S. Christian Collins): the General MIDI SoundFont for pop and drums.
 - **MediaPipe Holistic**: the hand and body landmark model (`data/models/holistic_landmarker.task`).
