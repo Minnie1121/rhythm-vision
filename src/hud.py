@@ -300,6 +300,8 @@ class Hud:
     """Keeps the few seconds of history the panels show, and draws the screen. Call `update` once per frame after
     Session.update, then `draw`."""
 
+    genre_hint = GENRE_HINT     # None hides it (the web version: its page sends no letter keys)
+
     def __init__(self):
         self.tempo = deque()                # (t, BPM shown or None), every SAMPLE s
         self.beats = deque()                # (t, BPM, downbeat) of accepted beats
@@ -465,7 +467,8 @@ class Hud:
             status = f'GENRE: {getattr(session, "genre", "classical").upper()}'
         if status:
             put_text(screen, '> ' + status, SIDE - 4, 56, 8, MINT)
-        put_text(screen, GENRE_HINT, SIDE + 12, 74, 8, AXIS)
+        if self.genre_hint:
+            put_text(screen, self.genre_hint, SIDE + 12, 74, 8, AXIS)
         self._draw_pattern(screen, session, tempo)
         if session.player is not None:
             self._draw_volume(screen, session.player.volume, session.fader.engaged)

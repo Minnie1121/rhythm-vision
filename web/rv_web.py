@@ -121,7 +121,11 @@ class WebPlayer:
 
 
 class WebHud(Hud):
-    """The desktop HUD with the camera area left black (made transparent in `rgba`) for the browser's video."""
+    """The desktop HUD with the camera area left black (made transparent in `rgba`) for the browser's video, and
+    without the genre and search keys' hint: the website has classical music only, and its page sends no letter
+    keys."""
+
+    genre_hint = None
 
     def _draw_video(self, screen, rect, image):
         pass

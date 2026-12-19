@@ -17,7 +17,7 @@ WEB = ROOT / 'web'
 
 # The desktop modules the browser runs (app.py's camera, window and sound card parts are never called there)
 MODULES = ['app', 'catalog', 'config', 'events', 'filters', 'gestures', 'hud', 'meter', 'music_data', 'player',
-           'rhythm', 'tempo', 'tracker', 'visuals']
+           'rhythm', 'search', 'tempo', 'tracker', 'visuals']
 PAGE = ['index.html', 'main.js', 'style.css']
 
 
