@@ -124,3 +124,49 @@ def test_screen_is_transparent_only_where_the_camera_goes():
     assert rgba.shape == (720, 1280, 4)
     assert (rgba[y0 + 10:y1 - 10, x0 + 10:x1 - 10, 3] == 0).all()   # nothing drawn over the idle camera
     assert (rgba[:, x1 + 8:, 3] == 255).all() and (rgba[y1 + 8:, :, 3] == 255).all()
+
+
+def test_drum_channel_notes_go_to_the_drum_kit():
+    """Drum-channel note-ons become DRUM hits, their note-offs are dropped (a hit rings out), other channels as before."""
+    score = player.Score(meter='4/4', beat=np.array([0.0, 0.0, 0.5, 0.5, 1.0]),
+                         kind=np.array([NOTE_ON, NOTE_ON, NOTE_OFF, NOTE_OFF, NOTE_ON]),
+                         a=np.array([36, 60, 36, 60, 42]), b=np.array([100, 80, 0, 0, 90]), end=4.0,
+                         channel=np.array([9, 0, 9, 0, 9]))
+    clock = ConductorClock()
+    clock.set_grid(0, 0.0, 0.5, 0)
+    clock.start(0.0, 0.0)
+    web = rv_web.WebPlayer(score, clock, now=lambda: -rv_web.LOOKAHEAD, voice=1)
+    web.start()
+    sent = [e[1:] for e in web.render(2.0)]
+    assert sent == [(rv_web.DRUM, 36, 100), (NOTE_ON, 60, 80), (NOTE_OFF, 60, 0), (rv_web.DRUM, 42, 90)]
+
+
+def test_rows_share_score_files_and_drum_grooves_loop(tmp_path, monkeypatch):
+    monkeypatch.setattr(rv_web, 'SCORES', tmp_path)
+    beat = np.arange(0.0, 8.0, 0.5)
+    np.savez_compressed(tmp_path / '3.npz', beat=beat, kind=np.full(len(beat), NOTE_ON, np.uint8),
+                        a=np.full(len(beat), 36, np.uint8), b=np.full(len(beat), 90, np.uint8), end=8.0,
+                        channel=np.full(len(beat), 9, np.uint8))
+    track = pd.Series({'meter': '4/4', 'composer': 'Drummer 1', 'title': 'Groove', 'genre': 'drums', 'bpm': 120.0,
+                       'score': 3}, name=12)
+    assert rv_web.score_number(track) == 3 and rv_web.score_path(track) == tmp_path / '3.npz'
+    asked = []
+    rv_web.WebLoader(asked.append).get(track.rename(13).copy())
+    assert asked == []                                  # row 13 shares file 3, already here: nothing to fetch
+    read = rv_web.read_score(track)
+    looped = player.loop_groove(player.Score(meter='4/4', beat=beat, kind=np.full(len(beat), NOTE_ON),
+                                             a=np.full(len(beat), 36), b=np.full(len(beat), 90), end=8.0,
+                                             channel=np.full(len(beat), 9)), track)
+    assert len(read.beat) == len(looped.beat) > len(beat) and np.array_equal(read.beat, looped.beat)
+    assert (read.channel == 9).all()
+    assert rv_web.score_number(pd.Series({'meter': '4/4'}, name=5)) == 5     # no score column: the row number
+
+
+def test_search_reads_pinyin_from_the_table(tmp_path, monkeypatch):
+    import search
+    monkeypatch.setattr(search, 'pinyin', search.pinyin)
+    table = tmp_path / 'pinyin.json'
+    table.write_text(json.dumps({'晴天': 'qing tian'}, ensure_ascii=False), encoding='utf-8')
+    rv_web.use_pinyin_table(table)
+    assert search.pinyin('晴天') == 'qing tian'
+    assert search.pinyin('Chopin') == ''

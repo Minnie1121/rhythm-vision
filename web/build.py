@@ -31,13 +31,15 @@ def build():
     sources = {f'src/{m}.py': f'src/{m}.py' for m in MODULES}
     sources['web/rv_web.py'] = 'web/rv_web.py'
     sources['data/music/catalog.csv'] = 'web/catalog.csv'      # where catalog.load_catalog reads it
-    sources.update({str(p.relative_to(ROOT)): str(p.relative_to(ROOT)) for p in [*sorted((ROOT / 'assets/fonts').glob('*.ttf')), ROOT / 'assets/emoji/emoji_u270c.png']})
+    sources['web/pinyin.json'] = 'web/pinyin.json'                # search's pinyin of the Chinese names
+    sources.update({str(p.relative_to(ROOT)): str(p.relative_to(ROOT)) for p in [*sorted((ROOT / 'assets/fonts').glob('*.ttf')), ROOT / 'assets/emoji/emoji_u270c.png', ROOT / 'assets/cjk/RhythmVisionCJK.ttf']})
     files = list(sources)
     for path, source in sources.items():
         (SITE / 'py' / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / source, SITE / 'py' / path)
     (SITE / 'py/files.json').write_text(json.dumps(files))
     shutil.copytree(WEB / 'scores', SITE / 'scores')
+    shutil.copytree(WEB / 'drums', SITE / 'drums')      # the drum kit's sounds (web/export_drums.py)
     (SITE / 'model').mkdir()
     shutil.copy(ROOT / 'data/models/holistic_landmarker.task', SITE / 'model/holistic_landmarker.task')
     (SITE / '.nojekyll').touch()        # serve files as they are

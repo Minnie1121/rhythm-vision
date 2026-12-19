@@ -2,13 +2,16 @@
 
 The browser (web/main.js) tracks the webcam with MediaPipe's JavaScript Holistic Landmarker and passes each frame's
 landmarks here in the same form the desktop tracker produces (tracker.landmarks_dict), so everything after the
-camera is the desktop code unchanged. Three things differ, all for the browser:
+camera is the desktop code unchanged. These things differ, all for the browser:
 - Music: WebPlayer stands in for player.Player. It walks the piece along the ConductorClock exactly like
   player.Renderer, in audio-block steps, but hands the notes to JavaScript with the time each should sound instead
-  of rendering them with FluidSynth; JavaScript plays them on a sampled piano at those times.
-- Pieces: scores come pre-exported (web/export_scores.py) and are fetched from the site: WebLoader fetches in the
-  background for swiping through pieces, and the first piece is fetched at once (as on the desktop, where it loads
-  directly).
+  of rendering them with FluidSynth; JavaScript plays them at those times, on a sampled piano (classical and pop:
+  POP909's tracks are all General MIDI piano) or, for the drum channel, on drum sounds rendered from the desktop's
+  General MIDI kit (web/export_drums.py).
+- Pieces: scores of all three genres come pre-exported (web/export_scores.py) and are fetched from the site:
+  WebLoader fetches in the background for swiping through pieces, and the first piece is fetched at once (as on
+  the desktop, where it loads directly). Drum grooves are stored once and looped here, as player.load_track does.
+- Search: the pinyin of the Chinese names comes from a table (web/pinyin.json); the browser has no pypinyin.
 - Screen: the HUD draws everything but the camera image; the camera area is left transparent and the browser draws
   the live video underneath.
 """
@@ -20,11 +23,12 @@ import cv2
 import numpy as np
 
 import player
+import search
 from app import Session
 from catalog import load_catalog
 from config import PLAYER_BLOCK, PLAYER_SAMPLE_RATE, ROOT
 from hud import HEIGHT, WIDTH, Hud, video_rect
-from player import CONTROL, NOTE_OFF, NOTE_ON, Score
+from player import CONTROL, DRUM_CHANNEL, NOTE_OFF, NOTE_ON, Score, loop_groove
 from tracker import MotionFrameBuilder
 from visuals import WristTrail
 
@@ -32,16 +36,41 @@ SCORES = ROOT / 'web/scores'
 BLOCK = PLAYER_BLOCK / PLAYER_SAMPLE_RATE   # s: the clock is read once per block, as by the desktop audio callback
 LOOKAHEAD = 0.12        # s of music handed to the browser ahead of time (it plays each note at its own time)
 SILENCE, STOP = 3, 4    # extra event kinds for the browser: all notes and pedals off (held), and a player stopped
+DRUM = 5                # a hit on the drum kit (a drum-channel note-on); drum note-offs are not sent (hits ring out)
+PINYIN = ROOT / 'web/pinyin.json'
+
+
+def use_pinyin_table(path=PINYIN):
+    """search.pinyin from the exported table, which has every Chinese name in the catalog: the browser has no
+    pypinyin. A name not in it goes to pypinyin as before (on the desktop, where the tests run this too)."""
+    table = json.loads(path.read_text(encoding='utf-8'))
+    original = getattr(search.pinyin, 'original', search.pinyin)
+
+    def pinyin(text):
+        return table[text] if text in table else original(text)
+
+    pinyin.original = original
+    search.pinyin = pinyin
+
+
+def score_number(track):
+    """The score file of a catalog row: its `score` column (rows with identical scores share a file), else the row
+    number (pick_tracks keeps the index)."""
+    number = getattr(track, 'score', None)
+    return int(track.name) if number is None or number != number or number < 0 else int(number)
 
 
 def score_path(track):
-    return SCORES / f'{track.name}.npz'     # a catalog row's index names its file (pick_tracks keeps the index)
+    return SCORES / f'{score_number(track)}.npz'
 
 
 def read_score(track):
     data = np.load(score_path(track))
-    return Score(meter=track.meter, beat=data['beat'], kind=data['kind'].astype(int), a=data['a'].astype(int),
-                 b=data['b'].astype(int), end=float(data['end']), title=f'{track.composer}: {track.title}')
+    channel = data['channel'].astype(int) if 'channel' in data.files else None
+    score = Score(meter=track.meter, beat=data['beat'], kind=data['kind'].astype(int), a=data['a'].astype(int),
+                  b=data['b'].astype(int), end=float(data['end']), title=f'{track.composer}: {track.title}',
+                  channel=channel)
+    return loop_groove(score, track) if getattr(track, 'genre', 'classical') == 'drums' else score
 
 
 class ScoreFuture:
@@ -66,7 +95,7 @@ class WebLoader:
     def get(self, track):
         if track.name not in self.futures:
             if not score_path(track).exists():
-                self.fetch(int(track.name))
+                self.fetch(score_number(track))
             self.futures[track.name] = ScoreFuture(track)
         return self.futures[track.name]
 
@@ -111,7 +140,11 @@ class WebPlayer:
             while self.next < len(s.beat) and s.beat[self.next] < p1:
                 i = self.next
                 share = max(0.0, (s.beat[i] - p0) / (p1 - p0)) if p1 > p0 else 0.0
-                events.append((t0 + share * BLOCK, int(s.kind[i]), int(s.a[i]), int(s.b[i])))
+                kind = int(s.kind[i])
+                if s.channel is not None and s.channel[i] == DRUM_CHANNEL:
+                    kind = DRUM if kind == NOTE_ON else None
+                if kind is not None:
+                    events.append((t0 + share * BLOCK, kind, int(s.a[i]), int(s.b[i])))
                 self.next += 1
             if p1 == p0 and not self.silenced:      # held: let the notes and the pedal go so the pause is quiet
                 events.append((t0, SILENCE, 0, 0))
@@ -121,11 +154,7 @@ class WebPlayer:
 
 
 class WebHud(Hud):
-    """The desktop HUD with the camera area left black (made transparent in `rgba`) for the browser's video, and
-    without the genre and search keys' hint: the website has classical music only, and its page sends no letter
-    keys."""
-
-    genre_hint = None
+    """The desktop HUD with the camera area left black (made transparent in `rgba`) for the browser's video."""
 
     def _draw_video(self, screen, rect, image):
         pass
@@ -143,7 +172,9 @@ class WebApp:
         self.now, self.fetch_score_now = now, fetch_score_now
         self.players, self.voices = [], 0
         player.load_track = self.load_track     # the first piece of a session loads directly (app.Session._play)
+        use_pinyin_table()
         self.session = Session(catalog=load_catalog(), make_player=self.make_player, loader=WebLoader(fetch_score))
+        self.session.search_index   # built now, while the page loads, so the first F does not stall the camera
         self.builder, self.trail, self.hud = MotionFrameBuilder(), WristTrail(), WebHud()
         self.camera = CameraShape((720, 1280))
         self.rgba = np.empty((HEIGHT, WIDTH, 4), np.uint8)
@@ -151,7 +182,7 @@ class WebApp:
 
     def load_track(self, track):
         if not score_path(track).exists():
-            self.fetch_score_now(int(track.name))
+            self.fetch_score_now(score_number(track))
         return read_score(track)
 
     def make_player(self, score, clock):
@@ -188,7 +219,7 @@ class WebApp:
 
     def audio(self, until):
         """The music due before `until`, as a flat list [voice, time, kind, a, b, ...] (kinds: player.NOTE_OFF,
-        CONTROL, NOTE_ON, SILENCE, STOP), and the volume. Stopped players send STOP once and are dropped."""
+        CONTROL, NOTE_ON, SILENCE, STOP, DRUM), and the volume. Stopped players send STOP once and are dropped."""
         out = []
         for web_player in list(self.players):
             for t, kind, a, b in web_player.render(until):
@@ -201,6 +232,11 @@ class WebApp:
 
     def key(self, name, t):
         self.session.key(name, t)
+
+    @property
+    def searching(self):
+        """True while the search box is open: the page then sends every typed letter here."""
+        return self.session.search is not None
 
 
 assert (NOTE_OFF, CONTROL, NOTE_ON) == (0, 1, 2)    # main.js uses these numbers

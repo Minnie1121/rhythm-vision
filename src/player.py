@@ -157,9 +157,16 @@ def track_genre(track):
     return genre if isinstance(genre, str) else 'classical'
 
 
-def load_track(track, midi_root=None):
+def loop_groove(score, track):
+    """A drum groove's score repeated until it has lasted GROOVE_LOOP_SECONDS at the catalog tempo."""
+    beats = GROOVE_LOOP_SECONDS * track.bpm / 60
+    return loop_score(score, int(np.ceil(beats / max(score.end, 1.0))))
+
+
+def load_track(track, midi_root=None, loop=True):
     """The Score of a catalog row (see catalog.py). Classical pieces play on the upright piano SoundFont, pop and
-    drums on the General MIDI one."""
+    drums on the General MIDI one. A drum groove is looped (loop_groove) unless `loop` is False (the web version
+    stores it once and loops it in the browser)."""
     import pretty_midi
     from catalog import track_segment
     from music_data import download_maestro_midi
@@ -178,9 +185,8 @@ def load_track(track, midi_root=None):
                             title=f'{track.composer}: {track.title}',
                             soundfont='piano' if genre == 'classical' else 'gm',
                             drum_map=GROOVE_DRUM_MAP if genre == 'drums' else None)
-    if genre == 'drums':        # a backing groove goes round until it has lasted GROOVE_LOOP_SECONDS
-        beats = GROOVE_LOOP_SECONDS * track.bpm / 60
-        score = loop_score(score, int(np.ceil(beats / max(score.end, 1.0))))
+    if genre == 'drums' and loop:   # a backing groove goes round until it has lasted GROOVE_LOOP_SECONDS
+        score = loop_groove(score, track)
     return score
 
 

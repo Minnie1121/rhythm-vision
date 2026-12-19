@@ -6,7 +6,7 @@ while the music plays: conduct faster and it speeds up, slower and it slows down
 volume, set a new tempo and pick another piece.
 
 **Try it in the browser:** https://minnie1121.github.io/rhythm-vision/ (nothing to install; the camera image stays
-on your computer). The website has the classical pieces only; pop and drums are in the desktop app on this branch.
+on your computer). It has all three genres and the search, like the desktop app.
 
 ## Run it on your computer
 
@@ -86,12 +86,16 @@ python src/app.py --camera 1                      # another webcam
 ## Web version
 
 The website runs the same Python code as the desktop app (in the browser through Pyodide), with MediaPipe's
-JavaScript tracker and a sampled piano; see `web/rv_web.py`. Every push to `main` publishes it to GitHub Pages
-(`.github/workflows/pages.yml`).
+JavaScript tracker; see `web/rv_web.py`. There is no server: the page is static files, and everything runs on the
+visitor's computer. Classical and pop play on a sampled grand piano (POP909's tracks are all piano), and drums on
+sounds rendered from the desktop's General MIDI drum kit. Chinese song titles are drawn with a small font cut from
+Noto Sans SC. Every push to `main` publishes it to GitHub Pages (`.github/workflows/pages.yml`).
 
 ```bash
 python web/build.py --serve       # try it at http://localhost:8000 before pushing
-python web/export_scores.py       # only after changing the catalog or player.score_from_midi
+python web/export_scores.py       # only after changing a catalog or player.score_from_midi
+python web/export_drums.py        # after export_scores, if the drum notes changed (needs lame)
+python web/make_cjk_font.py       # after export_scores, if the Chinese names changed
 ```
 
 ## Tests

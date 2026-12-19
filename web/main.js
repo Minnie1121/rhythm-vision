@@ -13,9 +13,11 @@ const AUDIO_TICK = 20;          // ms between hand-overs of the music to the pia
 const GAIN = 0.8;               // piano level at volume 1 (the fist fader goes above 1)
 const SCANLINE = 0.82;          // as hud.SCANLINE: every third row of the camera image darkened
 const CAMERA_TINT = 'rgba(27, 20, 66, 0.18)';   // hud.CAMERA_AREA blended in at 18%, as on the desktop
-const [NOTE_OFF, CONTROL, NOTE_ON, SILENCE, STOP] = [0, 1, 2, 3, 4];
+const [NOTE_OFF, CONTROL, NOTE_ON, SILENCE, STOP, DRUM] = [0, 1, 2, 3, 4, 5];   // as player.py and rv_web.py
+const DRUM_GAIN = 0.6;          // drum hit level at full velocity (the files peak at 0.9; web/export_drums.py)
+const DRUM_FADE = 0.03;         // s: a drum sound cut short (pause, stop, an open hi-hat closed) fades this fast
+const HI_HATS = new Set([42, 44, 46]);   // General MIDI's hi-hat: closing it (42, 44) cuts the open one (46)
 const SUSTAIN = 64;
-const RECORD_LIMIT = 30 * 60 * 20;  // TEMPORARY, as the recorder that uses it: frames kept for saving a session (S): about 20 minutes
 
 const $ = (id) => document.getElementById(id);
 const screen = $('screen'), ctx = screen.getContext('2d');
@@ -112,6 +114,50 @@ function scoreFetcher(pyodide) {
   return [fetchScore, fetchScoreNow];
 }
 
+// ---- the drum kit: sounds rendered from the desktop's General MIDI kit, one file per drum note ----
+
+class DrumKit {
+  constructor(context, destination) {
+    this.context = context;
+    this.destination = destination;
+    this.buffers = new Map();
+    // Each sound is tried 3 times; one that still fails is left out with a warning (that drum is then silent),
+    // so a lost download never stops the page from starting
+    const sound = async (note) => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const data = await (await get(`drums/${note}.mp3`)).arrayBuffer();
+          this.buffers.set(note, await context.decodeAudioData(data));
+          return;
+        } catch (error) {
+          if (attempt === 3) { console.warn('Drum sound left out:', error.message); return; }
+        }
+      }
+    };
+    this.load = (async () => {
+      const notes = await (await get('drums/notes.json')).json();
+      await Promise.all(notes.map(sound));
+    })();
+  }
+
+  // A hit of `note` at `velocity` at audio time `at`; returns what stop() needs, or null for a drum we have no sound of
+  hit(note, velocity, at) {
+    const buffer = this.buffers.get(note);
+    if (!buffer) return null;
+    const source = this.context.createBufferSource(), gain = this.context.createGain();
+    source.buffer = buffer;
+    gain.gain.value = DRUM_GAIN * (velocity / 127) ** 2;
+    source.connect(gain).connect(this.destination);
+    source.start(at);
+    return { note, source, gain, end: at + buffer.duration };
+  }
+
+  stop(sound, at) {
+    sound.gain.gain.setTargetAtTime(0, Math.max(at, this.context.currentTime), DRUM_FADE / 3);
+    sound.source.stop(Math.max(at, this.context.currentTime) + DRUM_FADE);
+  }
+}
+
 // ---- the piano: each Python WebPlayer is a voice; notes sound at the times Python gives ----
 
 class Piano {
@@ -121,11 +167,12 @@ class Piano {
     this.master.gain.value = GAIN;
     this.master.connect(context.destination);
     this.piano = SplendidGrandPiano(context, { destination: this.master });
+    this.drums = new DrumKit(context, this.master);
     this.voices = new Map();
     this.ids = 0;
   }
 
-  get load() { return this.piano.load; }
+  get load() { return Promise.all([this.piano.load, this.drums.load]); }
 
   // A time on the page's clock (s) -> the audio clock, so the note reaches the speakers then
   audioTime(t) {
@@ -135,16 +182,27 @@ class Piano {
   }
 
   voice(id) {
-    if (!this.voices.has(id)) this.voices.set(id, { notes: new Map(), sustain: false, held: [] });
+    if (!this.voices.has(id)) this.voices.set(id, { notes: new Map(), sustain: false, held: [], drums: [] });
     return this.voices.get(id);
   }
 
   release(voice, at) {
     for (const handles of voice.notes.values()) handles.forEach((h) => h.stop(at));
     voice.held.forEach((h) => h.stop(at));
+    voice.drums.forEach((d) => this.drums.stop(d, at));
     voice.notes.clear();
     voice.held = [];
+    voice.drums = [];
     voice.sustain = false;
+  }
+
+  drum(voice, note, velocity, at) {
+    voice.drums = voice.drums.filter((d) => d.end > this.context.currentTime);
+    if (HI_HATS.has(note) && note !== 46) {
+      voice.drums.filter((d) => d.note === 46 && d.end > at).forEach((d) => this.drums.stop(d, at));
+    }
+    const sound = this.drums.hit(note, velocity, at);
+    if (sound) voice.drums.push(sound);
   }
 
   play(events, volume) {
@@ -162,6 +220,8 @@ class Piano {
       } else if (kind === CONTROL && a === SUSTAIN) {
         voice.sustain = b >= 64;
         if (!voice.sustain) { voice.held.forEach((h) => h.stop(at)); voice.held = []; }
+      } else if (kind === DRUM) {
+        this.drum(voice, a, b, at);
       } else if (kind === SILENCE) {
         this.release(voice, at);
       } else if (kind === STOP) {
@@ -234,7 +294,7 @@ async function main() {
 
   const context = new AudioContext({ latencyHint: 'interactive' });
   const piano = new Piano(context);
-  status('LOADING THE PIANO + ASKING FOR THE CAMERA...', 0.5);
+  status('LOADING THE INSTRUMENTS + ASKING FOR THE CAMERA...', 0.5);
   let stream;
   try {
     [stream] = await Promise.all([
@@ -257,27 +317,20 @@ async function main() {
   scanlines = makeScanlines(videoRect[2] - videoRect[0], videoRect[3] - videoRect[1]);
   $('intro').remove();
 
-  // TEMPORARY (Dec 17, Ruby): for debugging the V sign and the music stopping; remove once those are found.
-  // The session as the tracker saw it, for replaying a problem later (the desktop's data/sessions format, in one file:
-  // a meta line, then one {t, landmarks} line per frame). S downloads it; the last RECORD_LIMIT frames are kept.
-  const recording = { rows: [], keys: [] };
-  const save = () => {
-    const meta = JSON.stringify({ meta: { source: 'web', keys: recording.keys, camera: [video.videoWidth, video.videoHeight],
-      user_agent: navigator.userAgent, saved: new Date().toISOString() } });
-    const blob = new Blob([meta + '\n' + recording.rows.join('\n') + '\n'], { type: 'application/x-ndjson' });
-    const link = Object.assign(document.createElement('a'), {
-      href: URL.createObjectURL(blob), download: `rhythm-vision-session-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.jsonl`,
-    });
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-  };
-
+  // The desktop's keys: Enter, Esc, a meter (2 3 4 6), a genre (c p d) and F to find a piece. While the search box is
+  // open, every typed character, Backspace and the arrows go to it
+  const KEYS = { Enter: 'enter', Escape: 'esc', ArrowUp: 'up', ArrowDown: 'down', Backspace: 'backspace' };
   document.addEventListener('keydown', (event) => {
-    if (event.key === 's' || event.key === 'S') return save();
-    const name = { Enter: 'enter', Escape: 'esc' }[event.key] ?? ('2346'.includes(event.key) ? event.key : null);
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const searching = app.searching;
+    let name = KEYS[event.key] ?? null;
+    if (!name && event.key.length === 1) {
+      if (searching) name = event.key;
+      else if ('2346cpdf'.includes(event.key.toLowerCase())) name = event.key.toLowerCase();
+    }
     if (name) {
+      event.preventDefault();
       app.key(name, now());
-      recording.keys.push([now(), name]);
     }
   });
 
@@ -305,8 +358,6 @@ async function main() {
       const result = landmarker.detectForVideo(video, lastMs);
       const b = performance.now();
       const landmarks = JSON.stringify(landmarksDict(result));
-      recording.rows.push(`{"t": ${t}, "landmarks": ${landmarks}}`);
-      if (recording.rows.length > RECORD_LIMIT) recording.rows.shift();
       const screenProxy = app.frame(t, landmarks);
       const c = performance.now();
       const buffer = screenProxy.getBuffer('u8clamped');

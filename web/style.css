@@ -28,6 +28,7 @@ body { display: flex; flex-direction: column; align-items: center; justify-conte
 .pink { color: var(--pink); } .mint { color: var(--mint); }
 #intro .lead { color: var(--butter); margin: 0 0 0.5em; }
 #intro ol { margin: 0 0 0.8em; padding-left: 1.3em; }
+#intro .credits { color: var(--lavender); font-size: 0.7em; margin: 0 0 0.8em; }
 #status { font-family: 'Press Start 2P', monospace; font-size: calc(12 * var(--u)); color: var(--mint); margin: 0 0 0.6em; }
 #bar { height: calc(14 * var(--u)); border: calc(3 * var(--u)) solid var(--lavender); margin-bottom: 1em; }
 #fill { height: 100%; width: 0; background: var(--mint); transition: width 0.2s; }
